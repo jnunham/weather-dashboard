@@ -11,19 +11,36 @@
 # guidance from the National Weather Service and local emergency
 # management, not this app.
 
+import asyncio
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import CORS_ORIGIN_REGEX, CORS_ORIGINS, DEFAULT_LOCATION
-from .routers import alerts, experimental, geocode, nws_point, outlook, radar, spc_feeds
+from .routers import alerts, experimental, geocode, nws_point, outlook, radar, spc_feeds, update
+from .services import updater
 
-app = FastAPI(title="Weather Dashboard API")
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    updater.settle_after_restart()
+    task = asyncio.create_task(updater.background_loop())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+app = FastAPI(title="Weather Dashboard API", lifespan=lifespan)
+
+# POST is only for the update button (see routers/update.py, which also
+# restricts it to the machine itself); everything else is read-only.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
     allow_origin_regex=CORS_ORIGIN_REGEX,
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
@@ -34,6 +51,7 @@ app.include_router(spc_feeds.router)
 app.include_router(geocode.router)
 app.include_router(radar.router)
 app.include_router(experimental.router)
+app.include_router(update.router)
 
 
 @app.get("/api/health")

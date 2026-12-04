@@ -54,6 +54,18 @@ async function getJson(path, params = {}) {
   }
 }
 
+async function postJson(path) {
+  // The custom header is part of the backend's check that an update request
+  // really came from this app (a plain cross-site form post can't set it).
+  const res = await fetch(new URL(API_BASE + path, window.location.origin), {
+    method: "POST",
+    headers: { "X-Weather-Dashboard": "update" },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.detail || `${res.status} ${res.statusText}`);
+  return body;
+}
+
 export const api = {
   conditions: (lat, lon) => getJson("/api/conditions", { lat, lon }),
   forecast: (lat, lon) => getJson("/api/forecast", { lat, lon }),
@@ -71,6 +83,11 @@ export const api = {
   // Up to several candidate matches (for picking from a list), rather than
   // geocode()'s single best guess.
   geocodeSearch: (q) => getJson("/api/geocode/search", { q }),
+  // Is there a newer version of this app, and installing it (see
+  // backend/app/services/updater.py). `refresh` asks the remote right now
+  // instead of trusting the server's last check.
+  updateStatus: (refresh = false) => getJson("/api/update/status", refresh ? { refresh: "true" } : {}),
+  applyUpdate: () => postJson("/api/update/apply"),
   // "Experimental" products: this app's own heuristic scores over raw
   // forecast-model fields, not an official NWS/SPC product — see
   // backend/app/services/experimental.py for the formula.

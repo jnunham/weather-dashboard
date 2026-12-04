@@ -99,8 +99,9 @@ attached and it turns the Pi into a single-purpose weather display:
   dashboard and stay lit.
 
 It asks for your `sudo` password once, and a reboot (`sudo reboot`) starts the
-display. After pulling new code, re-run the same command and reboot. The
-command prints how to undo everything it installed.
+display. After the first install, new versions come from the app itself (see
+[Updating](#updating)) — you don't need to re-run this. The command prints how
+to undo everything it installed.
 
 The compact layout is opt-in: it's only used when the kiosk URL has
 `compact=1` (which `--pi-display` sets). A normal kiosk screen — a TV, a
@@ -134,6 +135,35 @@ versions run their own autostart file instead
 (`~/.config/labwc/autostart` on newer Wayland images,
 `~/.config/lxsession/LXDE-pi/autostart` on older X11 ones) — add the line
 `~/.config/weather-dashboard/kiosk.sh &` there.
+
+### Updating
+
+If you installed by `git clone`, the app can update itself — nothing to
+re-run:
+
+- It checks the repository it was cloned from every few hours. When there's
+  something new, an **⬆ Update available** button appears (in the top bar, and
+  in the header of the touch display). Tap it to see what changed, then
+  **Update now**.
+- The update pulls the new code, installs any new Python or npm packages,
+  rebuilds the frontend if it changed, and checks the new version at least
+  starts. **If any step fails it puts everything back as it was** and tells you
+  so — a bad release never leaves a half-updated install.
+- When it succeeds the server restarts itself (under the systemd service that
+  `--pi-display` installs) and every open page reloads onto the new version —
+  about a minute. In other setups (a terminal, `--lan`) it tells you to restart
+  the server instead.
+- Only the machine the dashboard runs on can start an update; other devices can
+  see that one is available. It refuses to run (and says why) if you have local
+  edits to tracked files.
+
+For **hands-off** updates, add `--auto-update` to your setup command (or put
+`AUTO_UPDATE=nightly` in `backend/.env`): new versions then install overnight
+(2–5 AM local time) with no tapping. A release that fails is not retried until
+a newer one arrives.
+
+By hand, any time: `python3 setup.py --update` (then restart the server). The
+log of the last in-app update is `backend/.update.log`.
 
 ### Configuration
 

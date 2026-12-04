@@ -17,6 +17,7 @@ import { api } from "../api.js";
 import { alertClass, fetchOutlookBreakdown, filterNearbyAlerts, fmt, minutesSince, NICE_DAY_COLORS, topAlert } from "../utils.js";
 import MapView from "./MapView.jsx";
 import QuickLocation from "./QuickLocation.jsx";
+import UpdateChip from "./UpdateChip.jsx";
 
 const ALL_SCENES = ["map", "conditions", "days", "mds", "afd"];
 const DEFAULT_SCENE_DURATION_MS = 25 * 1000;
@@ -568,6 +569,9 @@ export default function KioskView({ location, onLocationChange }) {
           {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} &middot;{" "}
           {now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}
         </div>
+        {/* Mounted on every kiosk so the page reloads itself after an update;
+            only drawn (and only when there's news) on the touch display. */}
+        <UpdateChip quiet showChip={compact} />
         {/* Keep the small-screen flag on exit, so the regular dashboard it
             lands on still gets the on-screen keyboard. */}
         <a className="kioskExit" href={compact ? "?compact=1" : "?"}>

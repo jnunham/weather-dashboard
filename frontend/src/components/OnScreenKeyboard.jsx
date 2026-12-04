@@ -67,6 +67,7 @@ const SPECIAL = {
   enter: { label: "Go", cls: "oskKey--accent oskKey--w2" },
 };
 
+const HIDE_DELAY_MS = 400;
 const DOUBLE_TAP_MS = 350;
 const REPEAT_DELAY_MS = 400;
 const REPEAT_EVERY_MS = 70;
@@ -111,10 +112,13 @@ export default function OnScreenKeyboard() {
     function onFocusOut(e) {
       // Tapping a key can move focus onto the key itself — not a reason to hide.
       if (kbRef.current && kbRef.current.contains(e.relatedTarget)) return;
-      // Deferred: focus is usually mid-move to another field, not leaving.
+      // Deferred, for two reasons. Focus is often mid-move to another field,
+      // not leaving. And a tap on a button blurs the field *before* the tap
+      // finishes: hiding the keyboard right then reflows the page under the
+      // finger and the tap is lost, so let the tap land first.
       setTimeout(() => {
         if (!isTextField(document.activeElement)) setVisible(false);
-      }, 0);
+      }, HIDE_DELAY_MS);
     }
     document.addEventListener("focusin", onFocusIn);
     document.addEventListener("focusout", onFocusOut);
@@ -131,13 +135,14 @@ export default function OnScreenKeyboard() {
   // Browsers send no blur/focusout when a focused field is *removed* from the
   // page (a form closing after submit, a screen swapping out), so focus events
   // alone can leave this stuck on screen with nothing to type into. While
-  // it's up, keep checking the field is still there and still focused.
+  // it's up, keep checking the field is still on the page. (Only that: a
+  // field that merely lost focus is handled, with a deliberate delay, by the
+  // focusout listener above.)
   useEffect(() => {
     if (!visible) return undefined;
     const id = setInterval(() => {
       const el = targetRef.current;
-      const focusInKeyboard = kbRef.current && kbRef.current.contains(document.activeElement);
-      if (!el || !el.isConnected || (!isTextField(document.activeElement) && !focusInKeyboard)) setVisible(false);
+      if (!el || !el.isConnected) setVisible(false);
     }, 300);
     return () => clearInterval(id);
   }, [visible]);

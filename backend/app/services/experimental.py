@@ -27,7 +27,9 @@ doesn't surface directly. Docs: https://open-meteo.com/en/docs
 from __future__ import annotations
 
 import asyncio
+import math
 import re
+from datetime import date as _date
 from typing import Optional
 
 import httpx
@@ -56,19 +58,47 @@ DAILY_FIELDS = ",".join(
 
 # Each factor is scored 0-100 independently, then combined by weight. Comfort
 # (temperature) and rain matter most for whether a day is "nice"; sunshine
-# matters next; wind and humidity are smaller modifiers. Purely a judgment
-# call, not a validated model — tune freely.
+# matters next; wind and humidity are smaller modifiers. Temperature, sunshine
+# and humidity are judged against the season (see _winter_factor). Purely a
+# judgment call, not a validated model — tune freely.
 WEIGHTS = {"temp": 0.30, "precip": 0.25, "sun": 0.20, "wind": 0.15, "humidity": 0.10}
 
 
-def _temp_score(apparent_f: float) -> float:
-    # Comfort band ~68-80°F scores perfectly; falls off further outside it,
-    # bottoming out around 40°F/105°F.
-    if 68 <= apparent_f <= 80:
+# What counts as a nice day depends on the season: a 58°F afternoon in a
+# Michigan December is a gift, the same number in July is a cold front. Rather
+# than one fixed comfort band, the ideal range slides with the time of year.
+# `winter` below is 0 at the height of summer and 1 at the depths of winter
+# (temperatures lag the sun by about a month, so the coldest point is late
+# January), scaled down toward the equator where the seasons barely differ.
+_COLDEST_DAY_OF_YEAR = 20
+
+
+def _winter_factor(lat: float, day_iso: str) -> float:
+    try:
+        doy = _date.fromisoformat(day_iso[:10]).timetuple().tm_yday
+    except ValueError:
+        return 0.0
+    coldest = _COLDEST_DAY_OF_YEAR + (182 if lat < 0 else 0)
+    seasonal = (1 + math.cos(2 * math.pi * (doy - coldest) / 365)) / 2
+    return seasonal * min(1.0, abs(lat) / 40)
+
+
+def _comfort_band(winter: float) -> tuple[float, float]:
+    """(low, high) °F "feels like" range that scores perfectly. Summer keeps
+    the classic 68-80; by midwinter it has slid down to roughly 50-72."""
+    return 68 - 18 * winter, 80 - 8 * winter
+
+
+def _temp_score(apparent_f: float, winter: float = 0.0) -> float:
+    # Perfect inside the comfort band, falling off outside it — faster below
+    # it in winter, so a freezing day isn't waved through just because the
+    # winter band sits lower — bottoming out at 0.
+    low, high = _comfort_band(winter)
+    if low <= apparent_f <= high:
         return 100.0
-    if apparent_f < 68:
-        return max(0.0, 100 - (68 - apparent_f) * 3.5)
-    return max(0.0, 100 - (apparent_f - 80) * 4.0)
+    if apparent_f < low:
+        return max(0.0, 100 - (low - apparent_f) * (3.5 + 1.5 * winter))
+    return max(0.0, 100 - (apparent_f - high) * 4.0)
 
 
 def _precip_score(prob_pct: float, sum_in: float) -> float:
@@ -89,16 +119,23 @@ def _wind_score(speed_mph: float, gust_mph: float) -> float:
     return max(0.0, min(100.0, score))
 
 
-def _sun_score(sunshine_s: float, daylight_s: float) -> float:
+def _sun_score(sunshine_s: float, daylight_s: float, winter: float = 0.0) -> float:
     if not daylight_s:
         return 50.0
-    return max(0.0, min(100.0, sunshine_s / daylight_s * 100))
+    # Winter skies are cloudier almost everywhere, so full marks come at a
+    # lower share of the daylight (60% in midwinter) instead of grading every
+    # December day against a July sky.
+    expected = 100 - 40 * winter
+    return max(0.0, min(100.0, sunshine_s / daylight_s * 100 / expected * 100))
 
 
-def _humidity_score(rh_pct: float) -> float:
-    if rh_pct <= 60:
+def _humidity_score(rh_pct: float, winter: float = 0.0) -> float:
+    # Humidity is about stickiness; in cold air the same percentage is
+    # unremarkable, so the threshold rises with winter.
+    threshold = 60 + 20 * winter
+    if rh_pct <= threshold:
         return 100.0
-    return max(0.0, 100 - (rh_pct - 60) * 2.5)
+    return max(0.0, 100 - (rh_pct - threshold) * 2.5)
 
 
 # NWS's own forecaster-written text uses a standardized probability-of-
@@ -163,7 +200,7 @@ def _rain_severity(precip_prob: float, precip_sum_in: float, nws_text: str) -> O
     return None
 
 
-def _label(score: float, severity: Optional[str]) -> str:
+def _label(score: float, severity: Optional[str], temp_component: float = 100.0) -> str:
     if score >= 85:
         label = "Great"
     elif score >= 70:
@@ -179,10 +216,19 @@ def _label(score: float, severity: Optional[str]) -> str:
         label = _cap_label(label, "Meh")
     elif severity == "moderate":
         label = _cap_label(label, "Fair")
+    # Temperature is only 30% of the score, so a calm, dry, sunny day at a
+    # truly miserable temperature would otherwise still average out to "Good".
+    # Like rain, a bad enough temperature holds the label back on its own.
+    if temp_component < 20:
+        label = _cap_label(label, "Meh")
+    elif temp_component < 45:
+        label = _cap_label(label, "Fair")
+    elif temp_component < 70:
+        label = _cap_label(label, "Good")  # decent, but "Great" takes real comfort
     return label
 
 
-def _mild_reason(apparent_f: float, components: dict) -> Optional[str]:
+def _mild_reason(apparent_f: float, components: dict, comfort_low: float) -> Optional[str]:
     """The single factor that cost the most weighted points, in a mild word.
     For days that aren't great but where no one factor was bad enough to trip
     _reasons' thresholds (a bit warm + a bit humid + a bit breezy adds up to
@@ -193,7 +239,7 @@ def _mild_reason(apparent_f: float, components: dict) -> Optional[str]:
     if deficits[worst] < 3:  # effectively perfect on every factor
         return None
     return {
-        "temp": "cool" if apparent_f < 68 else "warm",
+        "temp": "cool" if apparent_f < comfort_low else "warm",
         "precip": "some rain chance",
         "sun": "some clouds",
         "wind": "breezy",
@@ -201,12 +247,14 @@ def _mild_reason(apparent_f: float, components: dict) -> Optional[str]:
     }[worst]
 
 
-def _reasons(apparent_f: float, components: dict, severity: Optional[str], has_thunder: bool, score: int) -> list[str]:
+def _reasons(
+    apparent_f: float, components: dict, severity: Optional[str], has_thunder: bool, needs_reason: bool, comfort_low: float
+) -> list[str]:
     """Short plain-language notes for whichever factors dragged the score
     down, worst first — so the card can say *why*, not just show a number."""
     candidates = []
     if components["temp"] < 60:
-        candidates.append((components["temp"], "cold" if apparent_f < 68 else "hot"))
+        candidates.append((components["temp"], "cold" if apparent_f < comfort_low else "hot"))
     if components["precip"] < 60:
         candidates.append((components["precip"], "rain likely"))
     if components["sun"] < 45:
@@ -224,14 +272,14 @@ def _reasons(apparent_f: float, components: dict, severity: Optional[str], has_t
     top_reason = "thunderstorms possible" if has_thunder else "rain likely"
     if severity and top_reason not in reasons:
         reasons = [top_reason, *[r for r in reasons if r != "rain likely"][:1]]
-    if not reasons and score < 85:
-        mild = _mild_reason(apparent_f, components)
+    if not reasons and needs_reason:
+        mild = _mild_reason(apparent_f, components, comfort_low)
         if mild:
             reasons = [mild]
     return reasons
 
 
-def _score_day(i: int, daily: dict, nws_text_for_date: Optional[str] = None) -> Optional[dict]:
+def _score_day(i: int, daily: dict, nws_text_for_date: Optional[str] = None, lat: float = 40.0) -> Optional[dict]:
     try:
         apparent_f = daily["apparent_temperature_max"][i]
         high_f = daily["temperature_2m_max"][i]
@@ -247,12 +295,14 @@ def _score_day(i: int, daily: dict, nws_text_for_date: Optional[str] = None) -> 
     if apparent_f is None or high_f is None:
         return None
 
+    winter = _winter_factor(lat, daily["time"][i])
+    comfort_low, _ = _comfort_band(winter)
     components = {
-        "temp": _temp_score(apparent_f),
+        "temp": _temp_score(apparent_f, winter),
         "precip": _precip_score(precip_prob or 0, precip_sum or 0),
-        "sun": _sun_score(sunshine_s or 0, daylight_s or 0),
+        "sun": _sun_score(sunshine_s or 0, daylight_s or 0, winter),
         "wind": _wind_score(wind_mph or 0, gust_mph or 0),
-        "humidity": _humidity_score(humidity_pct if humidity_pct is not None else 50),
+        "humidity": _humidity_score(humidity_pct if humidity_pct is not None else 50, winter),
     }
     score = round(sum(WEIGHTS[k] * v for k, v in components.items()))
     precip_prob_val = precip_prob or 0
@@ -260,11 +310,13 @@ def _score_day(i: int, daily: dict, nws_text_for_date: Optional[str] = None) -> 
     severity = _rain_severity(precip_prob_val, precip_sum_val, nws_text_for_date or "")
     has_thunder = _thunder_confidence((nws_text_for_date or "").lower()) is not None
 
+    label = _label(score, severity, components["temp"])
+
     return {
         "date": daily["time"][i],
         "score": score,
-        "label": _label(score, severity),
-        "reasons": _reasons(apparent_f, components, severity, has_thunder, score),
+        "label": label,
+        "reasons": _reasons(apparent_f, components, severity, has_thunder, label != "Great", comfort_low),
         "high_f": round(high_f),
         "precip_probability_pct": round(precip_prob) if precip_prob is not None else None,
         "wind_mph": round(wind_mph) if wind_mph is not None else None,
@@ -334,5 +386,5 @@ async def get_nice_day_forecast(lat: float, lon: float) -> dict:
         fetch_nws_text_by_date(),
     )
     daily = data.get("daily") or {}
-    days = [_score_day(i, daily, nws_text_by_date.get(daily["time"][i])) for i in range(len(daily.get("time", [])))]
+    days = [_score_day(i, daily, nws_text_by_date.get(daily["time"][i]), lat) for i in range(len(daily.get("time", [])))]
     return {"days": [d for d in days if d is not None]}

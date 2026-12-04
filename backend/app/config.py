@@ -36,6 +36,10 @@ CORS_ORIGIN_REGEX = os.getenv(
     r"^http://(192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}):5173$",
 )
 
+# Install new versions by themselves, overnight (2-5 AM local time), instead of
+# waiting for someone to tap "Update". `setup.py --auto-update` sets this.
+AUTO_UPDATE = os.getenv("AUTO_UPDATE", "off").strip().lower() in ("nightly", "on", "true", "1", "yes")
+
 DEFAULT_LOCATION = {
     "lat": float(os.getenv("DEFAULT_LAT", "42.7325")),
     "lon": float(os.getenv("DEFAULT_LON", "-84.5555")),

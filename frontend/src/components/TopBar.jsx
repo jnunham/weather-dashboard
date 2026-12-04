@@ -15,6 +15,7 @@ import { useState } from "react";
 
 import { api } from "../api.js";
 import { parseLatLon } from "../utils.js";
+import UpdateChip from "./UpdateChip.jsx";
 
 export default function TopBar({ location, onLocationChange, lastUpdated }) {
   const [query, setQuery] = useState("");
@@ -79,6 +80,7 @@ export default function TopBar({ location, onLocationChange, lastUpdated }) {
       >
         🖥️ Kiosk
       </a>
+      <UpdateChip />
       <div className="lastUpdated">{lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString()}` : ""}</div>
     </header>
   );

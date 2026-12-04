@@ -25,6 +25,8 @@ Pass --setup-only to install everything without starting the servers.
   python3 setup.py --lan          serve the built app to your whole network
   python3 setup.py --pi-display   (Raspberry Pi) turn this machine into a
                                   dedicated, boot-to-kiosk weather display
+  python3 setup.py --update       pull the newest version and rebuild what
+                                  changed (rolls back if anything fails)
 
 --pi-display installs a systemd service for the server, a launcher that opens
 Chromium full-screen in the compact small-screen layout on boot, and (where
@@ -335,6 +337,113 @@ def build_frontend():
     subprocess.run([shutil.which("npm"), "run", "build"], cwd=FRONTEND, check=True, env=env)
 
 
+def _git(*args, check=True):
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=check)
+
+
+def update_checkout():
+    """Bring this git checkout up to date: pull, install whatever the new
+    code needs, rebuild the frontend if it changed, and check the result at
+    least imports. If any step fails the checkout is put back exactly as it
+    was, so a bad release never leaves a half-updated install.
+
+    Run by the in-app updater (see backend/app/services/updater.py), and
+    usable by hand:  python3 setup.py --update
+
+    Doesn't restart the server — that's the caller's job (the in-app updater
+    does it when running under systemd). Returns a process exit code."""
+    print("=== Updating ===")
+    if not (ROOT / ".git").exists():
+        print("ERROR: this isn't a git checkout, so there's nothing to pull. Copy the new release over this folder instead.")
+        return 1
+
+    # npm rewrites package-lock.json on a plain `npm install`, which would
+    # otherwise look like "local edits" forever. It's generated, not edited.
+    _git("checkout", "--", "frontend/package-lock.json", check=False)
+    if _git("status", "--porcelain", "--untracked-files=no").stdout.strip():
+        print("ERROR: Local source edits found, so the update was stopped. Commit or discard them first.")
+        return 1
+
+    previous = _git("rev-parse", "HEAD").stdout.strip()
+    pulled = _git("pull", "--ff-only", check=False)
+    print(pulled.stdout.strip())
+    if pulled.returncode != 0:
+        print(f"ERROR: git pull failed: {pulled.stderr.strip() or 'unknown error'}")
+        return 1
+    target = _git("rev-parse", "HEAD").stdout.strip()
+    if target == previous:
+        print("Already up to date.")
+        return 0
+
+    changed = set(_git("diff", "--name-only", previous, target).stdout.split())
+    requirements_changed = "backend/requirements.txt" in changed
+    dist = FRONTEND / "dist"
+    dist_backup = FRONTEND / "dist.prev"
+
+    try:
+        if requirements_changed:
+            run([str(VENV_PYTHON), "-m", "pip", "install", "-r", str(BACKEND / "requirements.txt")])
+
+        if any(name.startswith("frontend/") for name in changed) or not dist.exists():
+            if not have_node():
+                raise RuntimeError(f"Node.js {MIN_NODE_MAJOR}+ wasn't found, so the new frontend couldn't be built")
+            # `ci` installs exactly what the lockfile says and never rewrites it.
+            deps_changed = {"frontend/package.json", "frontend/package-lock.json"} & changed
+            if deps_changed or not (FRONTEND / "node_modules").exists():
+                run([shutil.which("npm"), "ci" if (FRONTEND / "package-lock.json").exists() else "install"], cwd=FRONTEND)
+            # Vite empties dist/ at the start of a build, so keep a copy to
+            # put back if the build dies partway.
+            shutil.rmtree(dist_backup, ignore_errors=True)
+            if dist.exists():
+                shutil.copytree(dist, dist_backup)
+            build_frontend()
+
+        # Cheapest honest check that the new backend is startable at all.
+        print("$ import app.main   (does the new version start?)")
+        if subprocess.run([str(VENV_PYTHON), "-c", "import app.main"], cwd=BACKEND).returncode != 0:
+            raise RuntimeError("The new version doesn't start (the details are just above).")
+    except subprocess.CalledProcessError as exc:
+        step = " ".join(Path(str(c)).stem if i == 0 else str(c) for i, c in enumerate(exc.cmd[:3]))
+        print(f"ERROR: A step of the update failed ({step}).")
+        rollback_update(previous, dist, dist_backup, requirements_changed)
+        return 1
+    except Exception as exc:
+        print(f"ERROR: {exc}")
+        rollback_update(previous, dist, dist_backup, requirements_changed)
+        return 1
+
+    shutil.rmtree(dist_backup, ignore_errors=True)
+    print(f"Updated {previous[:7]} -> {target[:7]}")
+    return 0
+
+
+def rollback_update(previous, dist, dist_backup, requirements_changed):
+    """Undo a failed update_checkout: code, built frontend, and (if they had
+    changed) Python packages, back to how they were before it started."""
+    print(f"Rolling back to {previous[:7]}...")
+    # Safe: the tree was verified clean before pulling, and this only undoes the fast-forward.
+    _git("reset", "--hard", previous, check=False)
+    if dist_backup.exists():
+        shutil.rmtree(dist, ignore_errors=True)
+        shutil.copytree(dist_backup, dist)
+    if requirements_changed:
+        subprocess.run([str(VENV_PYTHON), "-m", "pip", "install", "-r", str(BACKEND / "requirements.txt")], check=False)
+    shutil.rmtree(dist_backup, ignore_errors=True)
+
+
+def set_env_value(path: Path, key: str, value: str):
+    """Set KEY=value in a .env file, replacing an existing line for that key."""
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    new_line = f"{key}={value}"
+    for i, line in enumerate(lines):
+        if line.split("=", 1)[0].strip() == key and not line.lstrip().startswith("#"):
+            lines[i] = new_line
+            break
+    else:
+        lines.append(new_line)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def run_combined_server(port):
     """One process, one port: the backend serves the built frontend itself
     (see main.py's StaticFiles mount) — no CORS, no separate frontend
@@ -535,7 +644,9 @@ def install_pi_display():
     print("\n=== Done ===")
     print(f"Server:  http://localhost:{PI_PORT}/  (service: {PI_SERVICE_NAME})")
     print("Display: opens full-screen on desktop login — reboot to try it:  sudo reboot")
-    print("\nAfter updating the code (git pull), re-run:  python3 setup.py --pi-display   then reboot.")
+    print("\nUpdates: the display shows an \"Update available\" button when there's a newer version; tap it and the")
+    print("server installs it and restarts itself. (Add --auto-update to do that overnight with no tapping.)")
+    print("By hand, any time:  python3 setup.py --update   then   sudo systemctl restart " + PI_SERVICE_NAME)
     print("\nTo undo:")
     print(f"  sudo systemctl disable --now {PI_SERVICE_NAME} && sudo rm {PI_SERVICE_PATH}")
     print(f"  rm {autostart_path} {kiosk_script_path}")
@@ -554,7 +665,25 @@ def main():
         action="store_true",
         help="Raspberry Pi: set this machine up as a dedicated display — server runs as a systemd service, and Chromium opens full-screen on boot in the compact small-screen (7\" / 800x480) layout",
     )
+    parser.add_argument(
+        "--update",
+        action="store_true",
+        help="pull the latest version of this checkout, rebuild what changed, and roll back if anything fails (the in-app updater runs this)",
+    )
+    parser.add_argument(
+        "--auto-update",
+        action="store_true",
+        help="let the server install new versions by itself, overnight (2-5 AM local time) — writes AUTO_UPDATE=nightly to backend/.env",
+    )
     args = parser.parse_args()
+
+    if args.update:
+        sys.exit(update_checkout())
+
+    if args.auto_update:
+        ensure_env_file(BACKEND)
+        set_env_value(BACKEND / ".env", "AUTO_UPDATE", "nightly")
+        print("Automatic overnight updates turned on (AUTO_UPDATE=nightly in backend/.env).")
 
     # Fail before the (slow) installs below, not after them.
     if args.pi_display and not sys.platform.startswith("linux"):

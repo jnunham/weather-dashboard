@@ -856,6 +856,33 @@ html.kbOpen .modal > p:not([class]) { display: none; }
 .quickLocRow:active { background: var(--accent); color: #06111f; }
 .quickLocHint { color: var(--muted); font-size: 15px; padding: 10px 4px; }
 
+/* Update chip (top bar and touch-kiosk header) and its dialog */
+.updateChip {
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.updateChip--idle { color: var(--muted); }
+.updateChip--available { background: var(--accent); border-color: var(--accent); color: #06111f; font-weight: 600; }
+.updateChip--busy { color: var(--accent); border-color: var(--accent); }
+.updateChip--failed { color: var(--warn); border-color: var(--warn); }
+.kioskHeader .updateChip { margin-left: auto; margin-right: -4px; padding: 6px 12px; font-size: 12px; }
+.kioskHeader .updateChip + .kioskExit { margin-left: 0; }
+.updateModal code { font-size: 12px; }
+.updateChanges { margin: 0 0 12px; padding-left: 18px; color: var(--text); font-size: 13px; }
+.updateChanges li { margin: 2px 0; }
+.updateActions { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.updateActions .primaryButton { margin-bottom: 0; }
+@media (max-width: 860px) {
+  html:not(.compactDisplay) .updateChip--idle { display: none; }
+}
+
 /* On the small touch display the regular dashboard still needs its way back
    into kiosk: the phone layout hides that link, which on an 800px-wide panel
    left no way to return after leaving. */
