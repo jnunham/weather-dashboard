@@ -85,19 +85,21 @@ def _winter_factor(lat: float, day_iso: str) -> float:
 
 def _comfort_band(winter: float) -> tuple[float, float]:
     """(low, high) °F "feels like" range that scores perfectly. Summer keeps
-    the classic 68-80; by midwinter it has slid down to roughly 50-72."""
-    return 68 - 18 * winter, 80 - 8 * winter
+    the classic 68-80; by midwinter it has slid down to roughly 44-70 — a
+    ~45°F day in a Michigan January is the kind people go outside for."""
+    return 68 - 24 * winter, 80 - 10 * winter
 
 
 def _temp_score(apparent_f: float, winter: float = 0.0) -> float:
-    # Perfect inside the comfort band, falling off outside it — faster below
-    # it in winter, so a freezing day isn't waved through just because the
-    # winter band sits lower — bottoming out at 0.
+    # Perfect inside the comfort band, falling off outside it. Below the band
+    # it falls a gentle 2.5 points per degree (so a plain cold-but-dry winter
+    # day lands mid-scale rather than at the floor — it's just winter), and
+    # the bad end is handled by the label caps in _label.
     low, high = _comfort_band(winter)
     if low <= apparent_f <= high:
         return 100.0
     if apparent_f < low:
-        return max(0.0, 100 - (low - apparent_f) * (3.5 + 1.5 * winter))
+        return max(0.0, 100 - (low - apparent_f) * 2.5)
     return max(0.0, 100 - (apparent_f - high) * 4.0)
 
 
@@ -155,6 +157,10 @@ _THUNDER_CONTEXT_RE = re.compile(r"([a-z ]{0,30})thunderstorms?", re.IGNORECASE)
 _LABEL_ORDER = ["Not Great", "Meh", "Fair", "Good", "Great"]
 
 
+# Highest score each label can show (the next label's threshold minus one).
+_BAND_TOP = {"Not Great": 39, "Meh": 54, "Fair": 69, "Good": 84, "Great": 100}
+
+
 def _cap_label(label: str, ceiling: str) -> str:
     return ceiling if _LABEL_ORDER.index(label) > _LABEL_ORDER.index(ceiling) else label
 
@@ -200,7 +206,7 @@ def _rain_severity(precip_prob: float, precip_sum_in: float, nws_text: str) -> O
     return None
 
 
-def _label(score: float, severity: Optional[str], temp_component: float = 100.0) -> str:
+def _label(score: float, severity: Optional[str], temp_component: float = 100.0, wind_component: float = 100.0) -> str:
     if score >= 85:
         label = "Great"
     elif score >= 70:
@@ -218,17 +224,43 @@ def _label(score: float, severity: Optional[str], temp_component: float = 100.0)
         label = _cap_label(label, "Fair")
     # Temperature is only 30% of the score, so a calm, dry, sunny day at a
     # truly miserable temperature would otherwise still average out to "Good".
-    # Like rain, a bad enough temperature holds the label back on its own.
-    if temp_component < 20:
+    # Like rain, a bad enough temperature holds the label back on its own — and
+    # "Great" needs the temperature to be genuinely comfortable.
+    if temp_component < 15:
+        label = _cap_label(label, "Not Great")
+    elif temp_component < 40:
         label = _cap_label(label, "Meh")
-    elif temp_component < 45:
+    elif temp_component < 65:
         label = _cap_label(label, "Fair")
-    elif temp_component < 70:
-        label = _cap_label(label, "Good")  # decent, but "Great" takes real comfort
+    elif temp_component < 90:
+        label = _cap_label(label, "Good")
+    # Same for wind: it's 15% of the score, so a 48 mph gust day could still
+    # average out to "Good". Dangerous gusts or a steady gale hold it back.
+    if wind_component < 10:
+        label = _cap_label(label, "Meh")
+    elif wind_component < 30:
+        label = _cap_label(label, "Fair")
     return label
 
 
-def _mild_reason(apparent_f: float, components: dict, comfort_low: float) -> Optional[str]:
+_SNOW_RE = re.compile(r"snow|flurr|blizzard", re.IGNORECASE)
+_MIX_RE = re.compile(r"sleet|freezing|wintry|ice\b|icy", re.IGNORECASE)
+
+
+def _wet_noun(nws_text: str, high_f: float) -> str:
+    """What's falling, for wording the reasons: "rain", "snow" or "wintry
+    mix". NWS's own text is the authority; without it, a freezing high means
+    it's not rain."""
+    if _MIX_RE.search(nws_text):
+        return "wintry mix"
+    if _SNOW_RE.search(nws_text):
+        return "snow"
+    if not nws_text and high_f <= 34:
+        return "snow"
+    return "rain"
+
+
+def _mild_reason(apparent_f: float, components: dict, comfort_low: float, wet: str = "rain") -> Optional[str]:
     """The single factor that cost the most weighted points, in a mild word.
     For days that aren't great but where no one factor was bad enough to trip
     _reasons' thresholds (a bit warm + a bit humid + a bit breezy adds up to
@@ -240,7 +272,7 @@ def _mild_reason(apparent_f: float, components: dict, comfort_low: float) -> Opt
         return None
     return {
         "temp": "cool" if apparent_f < comfort_low else "warm",
-        "precip": "some rain chance",
+        "precip": f"some {wet} chance",
         "sun": "some clouds",
         "wind": "breezy",
         "humidity": "a bit humid",
@@ -248,7 +280,13 @@ def _mild_reason(apparent_f: float, components: dict, comfort_low: float) -> Opt
 
 
 def _reasons(
-    apparent_f: float, components: dict, severity: Optional[str], has_thunder: bool, needs_reason: bool, comfort_low: float
+    apparent_f: float,
+    components: dict,
+    severity: Optional[str],
+    has_thunder: bool,
+    needs_reason: bool,
+    comfort_low: float,
+    wet: str = "rain",
 ) -> list[str]:
     """Short plain-language notes for whichever factors dragged the score
     down, worst first — so the card can say *why*, not just show a number."""
@@ -256,7 +294,7 @@ def _reasons(
     if components["temp"] < 60:
         candidates.append((components["temp"], "cold" if apparent_f < comfort_low else "hot"))
     if components["precip"] < 60:
-        candidates.append((components["precip"], "rain likely"))
+        candidates.append((components["precip"], f"{wet} likely"))
     if components["sun"] < 45:
         candidates.append((components["sun"], "cloudy"))
     if components["wind"] < 60:
@@ -269,11 +307,11 @@ def _reasons(
     # that's actually visible instead of only ever showing whichever two
     # factors happened to score lowest — and say "thunderstorms" specifically
     # when that's the actual reason, not just generic rain.
-    top_reason = "thunderstorms possible" if has_thunder else "rain likely"
+    top_reason = "thunderstorms possible" if has_thunder else f"{wet} likely"
     if severity and top_reason not in reasons:
-        reasons = [top_reason, *[r for r in reasons if r != "rain likely"][:1]]
+        reasons = [top_reason, *[r for r in reasons if r != f"{wet} likely"][:1]]
     if not reasons and needs_reason:
-        mild = _mild_reason(apparent_f, components, comfort_low)
+        mild = _mild_reason(apparent_f, components, comfort_low, wet)
         if mild:
             reasons = [mild]
     return reasons
@@ -310,13 +348,18 @@ def _score_day(i: int, daily: dict, nws_text_for_date: Optional[str] = None, lat
     severity = _rain_severity(precip_prob_val, precip_sum_val, nws_text_for_date or "")
     has_thunder = _thunder_confidence((nws_text_for_date or "").lower()) is not None
 
-    label = _label(score, severity, components["temp"])
+    label = _label(score, severity, components["temp"], components["wind"])
+    # When a cap lowered the label, bring the number down with it — a card
+    # reading "80 · Fair" looks like a bug. The score never exceeds the top of
+    # its label's band.
+    score = min(score, _BAND_TOP[label])
+    wet =_wet_noun(nws_text_for_date or "", high_f)
 
     return {
         "date": daily["time"][i],
         "score": score,
         "label": label,
-        "reasons": _reasons(apparent_f, components, severity, has_thunder, label != "Great", comfort_low),
+        "reasons": _reasons(apparent_f, components, severity, has_thunder, label != "Great", comfort_low, wet),
         "high_f": round(high_f),
         "precip_probability_pct": round(precip_prob) if precip_prob is not None else None,
         "wind_mph": round(wind_mph) if wind_mph is not None else None,

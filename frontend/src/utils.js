@@ -152,9 +152,28 @@ export function filterNearbyAlerts(alerts, lat, lon) {
   };
   return alerts.filter((a) => {
     if (a.is_local) return true;
-    if (!a.geometry) return false;
-    return bboxesIntersect(computeGeometryBbox(a.geometry), nearbyBbox);
+    if (a.geometry) return bboxesIntersect(computeGeometryBbox(a.geometry), nearbyBbox);
+    // No polygon (winter weather and most other advisories are issued by
+    // zone, not drawn shape) — place it by the counties it lists instead.
+    const counties = alertCounties(a);
+    return counties.some((c) => bboxesIntersect(computeGeometryBbox(c.geometry), nearbyBbox));
   });
+}
+
+// County features by FIPS ("26" + "037"), for placing alerts that come with a
+// list of counties (NWS "SAME" codes, "026037") but no polygon.
+const COUNTY_BY_FIPS = new Map(usCounties.features.map((f) => [f.properties.STATE + f.properties.COUNTY, f]));
+
+export function alertCounties(alert) {
+  return (alert.same || []).map((code) => COUNTY_BY_FIPS.get(String(code).slice(-5))).filter(Boolean);
+}
+
+// A drawable shape for an alert: its own polygon if NWS sent one, otherwise
+// the outlines of the counties it covers. null if neither is available.
+export function alertGeometry(alert) {
+  if (alert.geometry) return alert.geometry;
+  const geometries = alertCounties(alert).map((c) => c.geometry);
+  return geometries.length ? { type: "GeometryCollection", geometries } : null;
 }
 
 // SPC's "nolyr" outlook GeoJSON draws each risk band as its own non-

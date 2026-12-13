@@ -28,6 +28,7 @@ import { useEffect, useRef, useState } from "react";
 import { API_BASE, api, getRadarFrames } from "../api.js";
 import usCounties from "../data/us-counties.json";
 import usStates from "../data/us-states.json";
+import { alertGeometry } from "../utils.js";
 
 // Leaflet's default marker icon computes its image URLs relative to the CSS
 // file's location, which breaks under a bundler (shows as a broken-image box
@@ -227,7 +228,8 @@ export default function MapView({ location, onMapClick, outlookDay, outlookHazar
         const group = alertsLayerRef.current;
         group.clearLayers();
         data.alerts.forEach((a) => {
-          if (!a.geometry) return;
+          const geometry = alertGeometry(a);
+          if (!geometry) return;
           const color = a.severity === "Extreme" || a.severity === "Severe" ? "#ff6b6b" : "#ffd166";
           // Alerts now cover the whole state (see AlertsCard/Ticker), so
           // local ones are drawn bold/opaque and upstream ones lighter —
@@ -236,7 +238,7 @@ export default function MapView({ location, onMapClick, outlookDay, outlookHazar
           const style = a.is_local
             ? { color, weight: 2, fillOpacity: 0.15 }
             : { color, weight: 1, dashArray: "4 3", fillOpacity: 0.04, opacity: 0.55 };
-          const layer = L.geoJSON(a.geometry, { pane: "alerts", style });
+          const layer = L.geoJSON(geometry, { pane: "alerts", style });
           layer.bindPopup(`<b>${a.event}</b>${a.is_local ? "" : " <i>(upstream)</i>"}<br>${a.headline || ""}`);
           layer.addTo(group);
         });

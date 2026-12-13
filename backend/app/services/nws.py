@@ -19,6 +19,7 @@ https://www.weather.gov/documentation/services-web-api
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Optional
 
@@ -247,7 +248,31 @@ async def get_alerts(lat: float, lon: float) -> dict:
     """
     point = await get_point_meta(lat, lon)
     state = await get_state_abbr(lat, lon)
-    county_ugc = point["county"].rstrip("/").split("/")[-1] if point.get("county") else None
+    # An alert lists the areas it covers as UGC codes, and which kind depends
+    # on the product: warnings like tornado/severe-thunderstorm cover counties
+    # (MIC065), but winter weather, wind, frost and most advisories are issued
+    # per forecast *zone* (MIZ067), and fire weather per fire zone. Matching
+    # only the county code silently missed every zone-based alert — including
+    # the winter weather advisory you're sitting under.
+    local_ugcs = {
+        url.rstrip("/").split("/")[-1]
+        for url in (point.get("county"), point.get("forecastZone"), point.get("fireWeatherZone"))
+        if url
+    }
+
+    async def fetch_point_ids() -> set:
+        # NWS's own answer to "what applies at exactly this point" — handles
+        # polygons, zones, counties and marine areas without us guessing.
+        # Belt and braces with the UGC match above; if it fails, that still works.
+        try:
+            data = await cached(
+                f"alerts-point:{_point_key(lat, lon)}",
+                60,
+                lambda: _get_json(f"{NWS_BASE}/alerts/active", params={"point": _point_key(lat, lon)}),
+            )
+        except Exception:
+            return set()
+        return {f["properties"].get("id") for f in data.get("features", [])}
 
     async def fetch():
         try:
@@ -263,7 +288,10 @@ async def get_alerts(lat: float, lon: float) -> dict:
                 return {"features": []}
             raise
 
-    data = await cached(f"alerts:{state or _point_key(lat, lon)}", 60, fetch)
+    data, point_ids = await asyncio.gather(
+        cached(f"alerts:{state or _point_key(lat, lon)}", 60, fetch),
+        fetch_point_ids(),
+    )
     alerts = []
     for f in data.get("features", []):
         p = f["properties"]
@@ -278,7 +306,10 @@ async def get_alerts(lat: float, lon: float) -> dict:
             "effective": p.get("effective"),
             "expires": p.get("expires"),
             "geometry": f.get("geometry"),
-            "is_local": bool(county_ugc and county_ugc in ugc_list),
+            # County FIPS codes ("026037" = state 26, county 037) the alert
+            # covers — lets the UI place alerts that come with no polygon.
+            "same": (p.get("geocode") or {}).get("SAME", []),
+            "is_local": p.get("id") in point_ids or bool(local_ugcs & set(ugc_list)),
         })
     # Local alerts first; NWS's own ordering (roughly severity/recency) is
     # otherwise preserved within each group since sort() is stable.
