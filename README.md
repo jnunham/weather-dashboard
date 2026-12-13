@@ -22,8 +22,9 @@ safety.
 
 - Live radar (RainViewer), current conditions, and forecast for any US
   location
-- Statewide NWS watches/warnings, with a flag for whether an alert covers
-  your exact county or is further upstream
+- NWS watches/warnings for your own county and forecast zone in the alert
+  lists, ticker and kiosk; the map also draws the rest of the state's alerts
+  (dashed, "upstream") so you can see what's headed your way
 - SPC convective outlooks (Day 1-3) and active mesoscale discussions
 - County boundaries and labels on the map
 - **Kiosk mode** (`?kiosk=1`) — full-screen, auto-rotating display for a

@@ -14,7 +14,7 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../api.js";
-import { filterNearbyAlerts } from "../utils.js";
+import { localAlerts } from "../utils.js";
 
 const POLL_INTERVAL_MS = 60 * 1000;
 
@@ -44,7 +44,7 @@ export default function Ticker({ location, refreshTick }) {
       try {
         const data = await api.alerts(location.lat, location.lon);
         if (!cancelled) {
-          setAlerts(filterNearbyAlerts(data.alerts, location.lat, location.lon));
+          setAlerts(localAlerts(data.alerts));
           setLoaded(true);
         }
       } catch {
@@ -68,7 +68,7 @@ export default function Ticker({ location, refreshTick }) {
     return (
       <div className="ticker noAlerts">
         <div className="ticker__item" style={{ paddingLeft: 16 }}>
-          No active watches or warnings in or near {location.label}.
+          No active watches or warnings for your county.
         </div>
       </div>
     );

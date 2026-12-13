@@ -14,7 +14,7 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../api.js";
-import { alertClass, filterNearbyAlerts } from "../utils.js";
+import { alertClass, localAlerts } from "../utils.js";
 
 export default function AlertsCard({ location, refreshTick }) {
   const [alerts, setAlerts] = useState(null);
@@ -29,7 +29,7 @@ export default function AlertsCard({ location, refreshTick }) {
       .alerts(location.lat, location.lon)
       .then((d) => {
         if (cancelled) return;
-        setAlerts(filterNearbyAlerts(d.alerts, location.lat, location.lon));
+        setAlerts(localAlerts(d.alerts));
         setState(d.state);
       })
       .catch((err) => !cancelled && setError(err.message));
@@ -46,13 +46,12 @@ export default function AlertsCard({ location, refreshTick }) {
       <div className="cardBody">
         {error && <div className="errorText">{error}</div>}
         {!error && !alerts && "Loading…"}
-        {alerts && alerts.length === 0 && <div className="muted">No active alerts in or near your county.</div>}
+        {alerts && alerts.length === 0 && <div className="muted">No active alerts for your county.</div>}
         {alerts &&
           alerts.map((a) => (
             <div className={`listItem ${alertClass(a.event)}`} key={a.id}>
               <div className="title">
                 {a.event}
-                {a.is_local && <span className="badge localBadge">LOCAL</span>}
               </div>
               <div className="sub">{a.area_desc}</div>
               <div className="sub">Until {a.expires ? new Date(a.expires).toLocaleString() : "—"}</div>

@@ -14,7 +14,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "../api.js";
-import { alertClass, fetchOutlookBreakdown, filterNearbyAlerts, fmt, minutesSince, NICE_DAY_COLORS, topAlert } from "../utils.js";
+import { alertClass, fetchOutlookBreakdown, fmt, localAlerts, minutesSince, NICE_DAY_COLORS, topAlert } from "../utils.js";
 import MapView from "./MapView.jsx";
 import QuickLocation from "./QuickLocation.jsx";
 import UpdateChip from "./UpdateChip.jsx";
@@ -71,7 +71,7 @@ function KioskConditionsScene({ location, refreshTick }) {
       .alerts(location.lat, location.lon)
       .then((d) => {
         if (cancelled) return;
-        const nearby = filterNearbyAlerts(d.alerts, location.lat, location.lon);
+        const nearby = localAlerts(d.alerts);
         setAlerts(nearby);
         setStateAbbr(d.state);
         setTopAlertItem(topAlert(nearby));
@@ -204,13 +204,12 @@ function KioskConditionsScene({ location, refreshTick }) {
           <div className="kioskCompactListBlock">
             <h3>Watches &amp; Warnings{stateAbbr ? ` — ${stateAbbr}` : ""}</h3>
             {alerts === null && <div className="kioskLoading">Loading…</div>}
-            {alerts && alerts.length === 0 && <div className="kioskEmpty">No active alerts in or near your county.</div>}
+            {alerts && alerts.length === 0 && <div className="kioskEmpty">No active alerts for your county.</div>}
             {alerts &&
               alerts.map((a) => (
                 <div className={`kioskCompactCard ${alertClass(a.event)}`} key={a.id}>
                   <div className="kioskCompactHeader">
                     <span>{a.event}</span>
-                    {a.is_local && <span className="badge localBadge">LOCAL</span>}
                   </div>
                   <div className="kioskCompactSub">{a.area_desc}</div>
                 </div>
