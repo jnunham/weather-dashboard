@@ -162,6 +162,7 @@ async def get_forecast(lat: float, lon: float) -> dict:
         "periods": [
             {
                 "name": p["name"],
+                "precip_probability_pct": (p.get("probabilityOfPrecipitation") or {}).get("value"),
                 "start_time": p.get("startTime"),
                 "is_daytime": p.get("isDaytime"),
                 "temperature": p["temperature"],

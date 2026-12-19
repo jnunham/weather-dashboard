@@ -1,0 +1,109 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Scale against both axes. The 800 x 480 layout has 44px touch targets. */
+.kiosk.pi.kioskSmallScreen {
+  --u: min(1.25vw, 2.08333vh);
+  --sky: #85dcfb;
+  --panel: #122339;
+  --rule: #29415b;
+  zoom: 1;
+  background: #091425;
+  color: #f3f8ff;
+  font-size: calc(1.6 * var(--u));
+  cursor: auto;
+  font-variant-numeric: tabular-nums;
+}
+.pi button, .pi .piLeave {
+  cursor: pointer; color: inherit; font: inherit; font-weight: 600;
+  background: #16283e; border: 1px solid #324961; border-radius: .55em;
+  min-height: max(44px, 2.75em); padding: 0 .7em;
+}
+.pi button:disabled { opacity: .6; }
+.pi button:focus-visible, .pi a:focus-visible { outline: 3px solid white; }
+.pi button[aria-pressed=true], .pi button:active { background: #204867; color: #d5f3ff; border-color: #549fce; }
+.pi button[data-warning=true] { background: #752330; color: white; border-color: #ff9294; }
+.pi.piDim::after, .piDim .piSettings::after {
+  content: ""; position: fixed; inset: 0; background: #02061266; pointer-events: none; z-index: 10000;
+}
+.piDim .piSettings::after { position: absolute; }
+.pi .kioskHeader {
+  flex: none; height: 3.5em; padding: 0 1em; gap: .75em;
+  align-items: center; background: transparent; border-color: var(--rule);
+}
+.pi .kioskLocationButton {
+  background: transparent; font-size: 1.3em; padding: 0; min-height: 44px;
+  border: none; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+}
+.pi .kioskClock { flex: none; color: #d8ecff; font-size: 1.05em; }
+.pi .piConfig { margin-left: auto; color: var(--sky); }
+.pi .kioskDots { padding: .45em 1em; gap: .4em; flex: none; background: transparent; }
+.pi .kioskDots button { flex: 1; padding: 0 .32em; min-width: 0; white-space: nowrap; }
+.pi .kioskDots button[aria-label] { flex: none; width: 2.1em; font-size: 1.35em; min-height: 2.04em; }
+.pi .kioskBody { padding: .65em 1em .15em; }
+.pi .kioskBody > * { width: 100%; min-width: 0; }
+.pi .piNow { display: grid; grid-template-columns: 41fr 59fr; gap: .75em; }
+.pi article {
+  border-radius: .9em; background: var(--panel); border: 1px solid var(--rule);
+  padding: .85em 1em; min-width: 0; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; justify-content: space-between;
+}
+.pi article > * { flex-shrink: 0; }
+.pi article.piCurrent { background: linear-gradient(145deg,#193950,#102136 72%); color: #b6cce1; }
+.piLine { display: flex; align-items: center; justify-content: space-between; gap: .4em; }
+.piLabel { font-size: .84em; color: #b6cce1; text-transform: uppercase; font-weight: 650; letter-spacing: .08em; }
+.piCurrent strong { font-size: 4.2em; line-height: 1; letter-spacing: -.05em; color: white; }
+.piCurrent img { width: 4.7em; max-height: 4.7em; object-fit: contain; border-radius: .65em; }
+.piCurrent h2 { font-size: 1.28em; margin: .1em 0; color: white; }
+.piStats { display: grid; grid-template-columns: 1fr 1fr; gap: .6em; border-block: 1px solid #37516a; padding: .7em 0; font-size: .93em; }
+.piStats b { display: block; color: white; font-size: 1.25em; }
+.piOutlook { font-size: .9em; }
+.piOutlook b { text-align: right; }
+.piOk { color: #77e4be; }
+.piWarn { color: #ffd078; }
+.piDanger { color: #ffa4a4; }
+.piBlue, .piHours b, .piHourly > .piLine > span { color: var(--sky); }
+.piChart { width: 100%; height: 7.05em; }
+.piHours { display: flex; justify-content: space-around; text-align: center; font-size: .92em; }
+.piHours div { flex: 1; }
+.piHours b { display: block; margin-top: .18em; }
+.piPeriod { background: #0e1d30; border-radius: .5em; padding: .55em .8em; line-height: 1.45; }
+.pi .piStatus { font-size: .94em; min-height: max(44px,2.7em); text-align: left; }
+.piStatus span { font-size: .9em; }
+.piDay { display: grid; grid-template-columns: 1fr 2.4fr 1fr .8fr .85fr; align-items: center; gap: .45em; }
+.piDay + .piDay { border-top: 1px solid var(--rule); min-height: 2.45em; padding: .18em 0; }
+.piDay.piLabel { font-size: .82em; }
+.piDay span { overflow-wrap: anywhere; }
+.pi .piAlerts { gap: .25em; }
+.pi .piAlertRow { border-left: .32em solid #ffc666; text-align: left; display: flex; align-items: center; gap: .55em; padding: .35em .75em; }
+.piAlertRow span:first-child { flex: 1; min-width: 0; }
+.piAlertRow small, .piAlertRow b { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.piAlertRow small { margin-top: .12em; color: #b6cce1; }
+.pi .piAlertRow[data-urgent=true] { border-color: #ff8288; background: #412331; }
+.pi article.piDetails { justify-content: flex-start; }
+.piSettings {
+  color: white; background: #11253d; border: 1px solid #5483ad; border-radius: 1em;
+  width: min(92vw, 32em); padding: 1.25em; font: inherit;
+}
+.piSettings::backdrop { background: #000a; }
+.piSettings h2 { margin: 0; }
+.piOptions { display:flex; gap: .45em; }
+.piOptions button { flex: 1; }
+.pi .piLeave { display: inline-flex; align-items: center; margin-top: 1.15em; text-decoration: none; }
+.pi .mapColumn { position: relative; }
+.piRadar, .piLayers { display: flex; align-items: center; gap: .5em; padding: .35em; background: #091425f5; }
+.piRadar { position: relative; z-index: 1001; }
+.piRadar input { min-width: 0; flex: 1; height: 44px; touch-action: none; accent-color: var(--sky); }
+.piRadar span { color: var(--sky); }
+.piLayers { position: absolute; bottom: 100%; right: 0; border-radius: .75em .75em 0 0; }
+.piFull .kioskHeader, .piFull .kioskDots { display: none; }
+.piFull .kioskBody { padding: 0; }
+.piFull .piRadar { position: absolute; bottom: 1.35em; left: 1em; right: 1em; border-radius: .65em; }
+.piFull .mapColumn .errorText { background: #122339; }
+
+.pi #map { background: #0c2439; }
+.pi .kioskLocationButton { flex-shrink: 1; min-width: 0; }
+.pi .kioskClock { margin-inline: auto; }
+.pi .piConfig { margin-left: 0; }
+.pi .piDay span:nth-child(2) { line-height: 1.12; }
+.pi .piDay:not(.piLabel) span:nth-child(2) { font-size: .92em; }
+.pi .kioskDots button[aria-label] { min-width: 44px; min-height: 44px; }
+.pi .piAlertRow { min-height: 44px; }

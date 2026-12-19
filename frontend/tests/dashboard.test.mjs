@@ -125,17 +125,17 @@ test("partial matching and stale discussion results are labelled", async t => {
 test("kiosk outage, timed rotation, manual navigation and swipe", async t => {
   const { page } = await dashboard(t, { "/api/alerts": unavailable, "/api/outlook": unavailable },
     "?kiosk=1&compact=1&scenes=conditions,days,mds&duration=10");
-  await page.locator(".kioskGlanceAlert").getByText("Alerts unavailable").waitFor();
-  await page.locator(".kioskGlanceOutlook").getByText("Unavailable", { exact: true }).waitFor();
+  await page.locator(".piStatus").getByText("Alerts unavailable").waitFor();
+  await page.locator(".piOutlook").getByText("Unavailable", { exact: true }).waitFor();
   await page.clock.fastForward(10000);
-  await page.locator(".kioskDaysScene").waitFor();
+  await page.locator(".piWeek").waitFor();
   await page.getByRole("button", { name: "Next scene" }).click();
-  await page.locator(".kioskConditionsScene").waitFor();
+  await page.locator(".piNow").waitFor();
   await page.mouse.move(500, 300);
   await page.mouse.down();
   await page.mouse.move(320, 300);
   await page.mouse.up();
-  await page.locator(".kioskDaysScene").waitFor();
+  await page.locator(".piWeek").waitFor();
 });
 
 test("compact map reports failed overlays and loads only one alert feed", async t => {
@@ -145,4 +145,131 @@ test("compact map reports failed overlays and loads only one alert feed", async 
   await page.getByText("Outlook overlay unavailable").waitFor();
   await page.getByText("Alert overlay unavailable").waitFor();
   assert.equal(count("/api/alerts"), 1);
+});
+
+const compact = "?kiosk=1&compact=1";
+const tap = (p, name) => p.getByRole("button", { name, exact: true }).click();
+const examples = Array.from({length: 9}, (_, i) => ({
+  id: "demo-" + i, is_local: true, severity: "Minor", event: "Advisory " + (i + 1),
+  area_desc: "Several communities in the greater Lansing area including surrounding counties",
+}));
+
+test("Pi Now, Week and paged alerts fit landscape screens", async t => {
+  const periods = Array.from({length: 14}, (_, i) => ({
+    start_time: new Date(Date.now() + i * 3600000).toISOString(),
+    is_daytime: i % 2 === 0, temperature: 62 - i,
+    name: ["Today", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][i >> 1],
+    short_forecast: "Chance Rain Showers then Partly Sunny", precip_probability_pct: i === 0 ? 0 : 45,
+  }));
+  const forecast = r => r.fulfill({json: { periods }});
+  const { page } = await dashboard(t, {
+    "/api/forecast": forecast, "/api/forecast/hourly": forecast,
+    "/api/alerts": r => r.fulfill({json: {alerts: examples, freshness: {retrieved_at: new Date().toISOString()}}}),
+    "/api/conditions": r => r.fulfill({json: {
+      temperature_f: 101, text_description: "Partly cloudy", observed_at: new Date().toISOString(),
+      humidity_pct: 36, wind_direction: "NNW", wind_mph: 18, pressure_inhg: 29.97, visibility_mi: 10,
+    }}),
+  }, compact);
+  await tap(page, "Pause");
+  for (const [width,height] of [[800,480], [1024,600], [1280,720]]) {
+    await page.setViewportSize({width,height});
+    for (const [tab, selector] of [["Now",".piChart"],["Week",".piDay + .piDay"],["Alerts 9",".piAlertRow"]]) {
+      await tap(page, tab);
+      await page.locator(selector).first().waitFor();
+      const overflow = await page.evaluate(() =>
+        [...document.querySelectorAll(".pi, .pi article, .kioskDots, .kioskBody")].filter(e =>
+          e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1
+        ).map(e => [e.className, e.scrollHeight - e.clientHeight]));
+      assert.deepEqual(overflow, [], width + " " + tab + " " + JSON.stringify(overflow));
+      if (tab === "Now") {
+        assert.equal(await page.locator(".piChart circle").count(), 6);
+        assert.match(await page.locator(".piHours").innerText(), /0%/);
+      }
+      if (tab === "Week") assert.equal(await page.locator(".piDay + .piDay").count(), 7);
+    }
+  }
+  await tap(page, "Rotate");
+  await page.clock.fastForward(8000);
+  await page.getByText("Page 2 of 3").waitFor();
+  await page.getByText("Advisory 5", {exact: true}).click();
+  await page.clock.fastForward(30000);
+  await tap(page, "Back to alerts");
+  await tap(page, "Next ›");
+  await page.getByText("Advisory 9", {exact:true}).waitFor();
+  await tap(page, "Next ›");
+  await page.getByText("Page 1 of 3").waitFor();
+});
+
+test("Pi display settings persist, change timing and pause rotation", async t => {
+  const {page} = await dashboard(t, {}, compact);
+  await page.setViewportSize({width:800,height:480});
+  await tap(page, "Display");
+  await tap(page, "10s");
+  await tap(page, "On");
+  await tap(page, "Done");
+  await page.reload();
+  await page.locator(".piDim .piNow").waitFor();
+  await page.clock.fastForward(10000);
+  await page.locator(".piWeek").waitFor();
+  await tap(page, "Pause");
+  await page.clock.fastForward(30000);
+  await page.locator(".piWeek").waitFor();
+  await tap(page, "Display");
+  await tap(page, "Off");
+  await tap(page, "Done");
+  await page.locator(".piDim").waitFor({ state: "detached" });
+});
+
+test("new severe local alert interrupts full radar once, upstream and expired alerts do not", async t => {
+  const warning = {id:"wx1", event:"Test warning", severity:"Severe", is_local:true};
+  let alerts = [{...warning, is_local:false}, {...warning, expires:"2001-01-01T00:00:00Z"}];
+  const {page, count} = await dashboard(t, {
+    "/api/alerts": r => r.fulfill({json: {alerts}}),
+    "/api/radar/frames": r => r.fulfill({json: {radar: {past: [
+      { time: 1760000000, path: "/test/1" }, { time: 1760000600, path: "/test/2" },
+    ]}}}),
+  }, compact + "&scenes=map");
+  await page.setViewportSize({width:800,height:480});
+  await tap(page, "Full screen");
+  await page.locator(".piFull").waitFor();
+  await page.locator(".piRadar button").first().click();
+  await page.locator(".piRadar").getByText("Play").waitFor();
+  await page.getByRole("slider").press("Home");
+  assert.equal(await page.getByRole("slider").inputValue(), "0");
+  await tap(page, "Layers");
+  await tap(page, "Counties");
+  await tap(page, "Layers");
+  await page.clock.fastForward(60000);
+  await page.locator(".piFull").waitFor();
+  alerts = [warning];
+  await page.clock.fastForward(60000);
+  await page.getByText("Test warning", {exact:true}).waitFor();
+  await tap(page, "Radar");
+  await tap(page, "Full screen");
+  const next = page.waitForResponse("**/api/alerts?*");
+  await page.clock.fastForward(60000);
+  await next;
+  await page.clock.runFor(100);
+  assert.ok(count("/api/alerts") >= 4);
+  await tap(page, "Back");
+  alerts = [{...warning, id:"wx2", event:"New warning"}];
+  await page.clock.fastForward(60000);
+  await page.getByText("New warning", {exact:true}).waitFor();
+});
+
+test("Pi auto night mode follows local hours and leaves the standard kiosk unchanged", async t => {
+  const { page } = await dashboard(t, {}, compact);
+  await tap(page, "Display");
+  await tap(page, "Auto");
+  await tap(page, "Done");
+  const evening = await page.evaluate(() => new Date().setHours(20, 0, 0, 0));
+  await page.clock.setSystemTime(evening);
+  await page.clock.runFor(1100);
+  await page.locator(".piDim").waitFor();
+  await page.clock.setSystemTime(evening + 12 * 3600000);
+  await page.clock.runFor(1100);
+  await page.locator(".piDim").waitFor({ state: "detached" });
+  await page.goto("http://wx.test/?kiosk=1&scenes=conditions");
+  await page.locator(".kioskConditionsScene").waitFor();
+  assert.equal(await page.locator(".pi").count(), 0);
 });

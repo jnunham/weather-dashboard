@@ -16,6 +16,8 @@ import { useEffect, useRef, useState } from "react";
 import { useDiscussions } from "../useFeeds.js";
 import { KioskConditionsScene, KioskDaysScene, KioskMdScene, KioskAfdScene } from "./KioskScenes.jsx";
 import { useSceneRotation } from "./useSceneRotation.js";
+import { PiNow, PiWeek } from "./PiWeather.jsx";
+import { PiAlerts, PiSettings, labels, urgent, localList, alertId, pageSize } from "./PiControls.jsx";
 import MapView from "./DeferredMap.jsx";
 import QuickLocation from "./QuickLocation.jsx";
 import UpdateChip from "./UpdateChip.jsx";
@@ -32,16 +34,18 @@ const CLOCK_TICK_MS = 1000;
 // a display that was set up for it (setup.py --pi-display launches with it).
 function readKioskConfig() {
   const params = new URLSearchParams(window.location.search);
+  const compact = params.get("compact") === "1";
+  const defaults = compact ? ["conditions", "days", "map", "alerts", "mds", "afd"] : ALL_SCENES;
   const requested = (params.get("scenes") || "")
     .split(",")
     .map((s) => s.trim())
-    .filter((s) => ALL_SCENES.includes(s));
-  const scenes = requested.length ? requested : ALL_SCENES;
+    .filter((s) => defaults.includes(s));
+  const scenes = requested.length ? [...new Set(requested)] : defaults;
 
-  const durationSec = parseInt(params.get("duration"), 10);
+  const durationSec = parseInt(params.get("duration") || (compact && localStorage.getItem("pi.seconds")), 10);
   const sceneDurationMs = Number.isFinite(durationSec) && durationSec > 0 ? durationSec * 1000 : DEFAULT_SCENE_DURATION_MS;
 
-  return { scenes, sceneDurationMs, compact: params.get("compact") === "1" };
+  return { scenes, sceneDurationMs, compact };
 }
 
 // A horizontal drag at least this far (px), and clearly more horizontal than
@@ -56,9 +60,42 @@ export default function KioskView({ feed, location, onLocationChange }) {
   const [refreshTick, setRefreshTick] = useState(0);
   const discussions = useDiscussions(location, refreshTick);
 
+  const [duration, setDuration] = useState(sceneDurationMs);
+  const [night, setNight] = useState(() => compact ? localStorage.getItem("pi.night") || "Off" : "Off");
+  const [settings, setSettings] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [full, setFull] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [focusId, setFocusId] = useState(null);
+  const seen = useRef(new Set());
+  const alerts = compact ? localList(feed.alerts, now) : [];
+  const dim = night === "On" || (night === "Auto" && (now.getHours() >= 20 || now.getHours() < 7));
+  const held = pickingLocation || settings || paused || full || reading;
+  const active = scenes.filter(name => name !== "alerts" || alerts.length || scenes.length === 1);
   const { rotation, scene, goToScene, selectScene } = useSceneRotation(
-    scenes, discussions, sceneDurationMs, pickingLocation
+    active, discussions, duration, held, Math.ceil(alerts.length / pageSize)
   );
+
+  function navigate(target) {
+    setFull(false);
+    setReading(false);
+    setFocusId(null);
+    if (typeof target === "number") goToScene(target);
+    else selectScene(target);
+  }
+
+  // Deduplicate repeated snapshots and temporary outages. Defer interruptions
+  // while the operator is entering a city or changing settings.
+  useEffect(() => {
+    if (!compact || pickingLocation || settings || !feed.alerts) return;
+    const warnings = localList(feed.alerts, Date.now()).filter(urgent);
+    const incoming = warnings.find(a => !seen.current.has(alertId(a)));
+    seen.current = new Set(warnings.map(alertId));
+    if (incoming) {
+      navigate("alerts");
+      setFocusId(alertId(incoming));
+    }
+  }, [compact, feed.alerts, pickingLocation, settings]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), CLOCK_TICK_MS);
@@ -81,7 +118,7 @@ export default function KioskView({ feed, location, onLocationChange }) {
   //    (pointercancel) still counts.
   // A gesture started on the keyboard or the city picker is not a swipe.
   const goToSceneRef = useRef(goToScene);
-  goToSceneRef.current = goToScene;
+  goToSceneRef.current = navigate;
   useEffect(() => {
     if (!compact) return undefined;
     let start = null;
@@ -89,7 +126,7 @@ export default function KioskView({ feed, location, onLocationChange }) {
 
     function begin(target, x, y) {
       fired = false;
-      start = target.closest && target.closest(".osk, [data-noswipe], .kioskDots") ? null : { x, y };
+      start = target.closest && target.closest(".osk, [data-noswipe], .kioskDots, .modalOverlay, .piSettings") ? null : { x, y };
     }
     function move(x, y) {
       if (!start || fired) return;
@@ -126,7 +163,7 @@ export default function KioskView({ feed, location, onLocationChange }) {
   }, [compact]);
 
   return (
-    <div className={`kiosk${compact ? " kioskSmallScreen" : ""}`}>
+    <div className={`kiosk${compact ? " kioskSmallScreen pi" : ""}${dim ? " piDim" : ""}${full ? " piFull" : ""}`}>
       <header className="kioskHeader">
         {compact && onLocationChange ? (
           <button type="button" className="kioskLocation kioskLocationButton" onClick={() => setPickingLocation(true)}>
@@ -137,16 +174,14 @@ export default function KioskView({ feed, location, onLocationChange }) {
         )}
         <div className="kioskClock">
           {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} &middot;{" "}
-          {now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}
+          {now.toLocaleDateString([], { weekday: compact ? "short" : "long", month: compact ? "short" : "long", day: "numeric" })}
         </div>
         {/* Mounted on every kiosk so the page reloads itself after an update;
             only drawn (and only when there's news) on the touch display. */}
         <UpdateChip quiet showChip={compact} />
-        {/* Keep the small-screen flag on exit, so the regular dashboard it
-            lands on still gets the on-screen keyboard. */}
-        <a className="kioskExit" href={compact ? "?compact=1" : "?"}>
-          Exit Kiosk
-        </a>
+        {compact
+          ? <button className="piConfig" onClick={() => setSettings(true)}>Display</button>
+          : <a className="kioskExit" href="?">Exit Kiosk</a>}
       </header>
 
       <div className="kioskBody">
@@ -168,45 +203,38 @@ export default function KioskView({ feed, location, onLocationChange }) {
             refreshTick={refreshTick}
             autoPlayRadar
             lockView={compact}
+            full={full}
+            onFull={compact ? setFull : undefined}
           />
         )}
-        {scene === "conditions" && <KioskConditionsScene feed={feed} location={location} refreshTick={refreshTick} />}
-        {scene === "days" && <KioskDaysScene location={location} refreshTick={refreshTick} />}
+        {scene === "conditions" && (compact
+          ? <PiNow {...{ location, refreshTick, feed, now, alerts }} openAlerts={() => navigate("alerts")} />
+          : <KioskConditionsScene feed={feed} location={location} refreshTick={refreshTick} />)}
+        {scene === "days" && (compact
+          ? <PiWeek location={location} refreshTick={refreshTick} />
+          : <KioskDaysScene location={location} refreshTick={refreshTick} />)}
+        {scene === "alerts" && <PiAlerts key={focusId || "list"} {...{ feed, alerts, focusId }}
+          paused={held} onHold={setReading} />}
         {scene === "mds" && <KioskMdScene {...discussions} />}
         {scene === "afd" && <KioskAfdScene location={location} refreshTick={refreshTick} />}
       </div>
 
       <div className="kioskDots">
-        {/* On a touchscreen these double as the buttons for moving between
-            scenes — the sure-fire alternative to swiping. */}
-        {compact && (
-          <button type="button" className="kioskNavArrow" aria-label="Previous scene" onClick={() => goToScene(-1)}>
-            ‹
-          </button>
-        )}
-        {rotation.map((s) =>
-          compact ? (
-            <button
-              type="button"
-              key={s}
-              className="kioskDotButton"
-              aria-label={`Show ${s}`}
-              onClick={() => {
-                selectScene(s);
-              }}
-            >
-              <span className={`kioskDot${s === scene ? " active" : ""}`} />
-            </button>
-          ) : (
-            <span key={s} className={`kioskDot${s === scene ? " active" : ""}`} />
-          )
-        )}
-        {compact && (
-          <button type="button" className="kioskNavArrow" aria-label="Next scene" onClick={() => goToScene(1)}>
-            ›
-          </button>
-        )}
+        {compact ? <>
+          <button aria-label="Previous scene" onClick={() => navigate(-1)}>‹</button>
+          {(rotation.includes("alerts") ? rotation : [...rotation, "alerts"]).map(name =>
+            <button key={name} aria-pressed={scene === name} data-warning={name === "alerts" && alerts.some(urgent)}
+              onClick={() => navigate(name)}>
+              {labels[name]}{name === "alerts" && alerts.length ? " " + alerts.length : ""}
+            </button>)}
+          <button onClick={() => setPaused(!paused)}>{paused ? "Rotate" : "Pause"}</button>
+          <button aria-label="Next scene" onClick={() => navigate(1)}>›</button>
+        </> : rotation.map(name => <span key={name} className={scene === name ? "kioskDot active" : "kioskDot"} />)}
       </div>
+
+      {settings && <PiSettings duration={duration} night={night} close={() => setSettings(false)}
+        setDuration={value => { setDuration(value); localStorage.setItem("pi.seconds", String(value / 1000)); }}
+        setNight={value => { setNight(value); localStorage.setItem("pi.night", value); }} />}
 
       {pickingLocation && (
         <QuickLocation
