@@ -21,7 +21,7 @@ function stepScene(rotation, current, dir) {
   return rotation[(i + dir + rotation.length) % rotation.length];
 }
 
-export function useSceneRotation(scenes, discussions, sceneDurationMs, pickingLocation) {
+export function useSceneRotation(scenes, discussions, sceneDurationMs, paused, alertPages = 0) {
   // Only rotate through Mesoscale Discussions when there's actually one to
   // read. If that leaves nothing at all (someone configured ?scenes=mds only)
   // fall back to the full list rather than a blank screen.
@@ -33,7 +33,10 @@ export function useSceneRotation(scenes, discussions, sceneDurationMs, pickingLo
   // Tracked by scene *name*, not position, so the scene on screen doesn't
   // jump when the rotation's length changes under it.
   const [sceneName, setSceneName] = useState(scenes[0]);
-  const scene = rotation.includes(sceneName) ? sceneName : rotation[0];
+  // A local warning may interrupt even a custom map-only rotation.
+  const interrupted = sceneName === "alerts" && !rotation.includes("alerts");
+  const scene = interrupted || rotation.includes(sceneName) ? sceneName : rotation[0];
+  const delay = scene === "alerts" ? Math.max(sceneDurationMs, 8000 * alertPages) : sceneDurationMs;
   // Bumped on a manual swipe so the auto-advance timer restarts — otherwise
   // a swipe just before the timer fires would skip two scenes at once.
   const [navCount, setNavCount] = useState(0);
@@ -41,14 +44,14 @@ export function useSceneRotation(scenes, discussions, sceneDurationMs, pickingLo
   // Held still while the city picker is open — a scene changing under
   // someone mid-search is just annoying.
   useEffect(() => {
-    if (pickingLocation) return undefined;
-    const id = setInterval(() => setSceneName((cur) => stepScene(rotation, cur, 1)), sceneDurationMs);
+    if (paused || (rotation.length === 1 && !interrupted)) return undefined;
+    const id = setInterval(() => setSceneName(cur => interrupted ? rotation[0] : stepScene(rotation, cur, 1)), delay);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rotationKey, sceneDurationMs, navCount, pickingLocation]);
+  }, [rotationKey, delay, navCount, paused, interrupted]);
 
   function goToScene(dir) {
-    setSceneName((cur) => stepScene(rotation, cur, dir));
+    setSceneName(cur => interrupted ? rotation[0] : stepScene(rotation, cur, dir));
     setNavCount((n) => n + 1);
   }
 

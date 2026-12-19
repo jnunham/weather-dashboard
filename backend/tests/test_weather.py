@@ -148,3 +148,16 @@ class WeatherTests(unittest.IsolatedAsyncioTestCase):
             forecast = await nws.get_forecast(42, -84)
         self.assertEqual(forecast["freshness"]["issued_at"], data["properties"]["generatedAt"])
         self.assertTrue(forecast["freshness"]["retrieved_at"])
+
+    async def test_daily_precipitation_preserves_zero_and_missing(self):
+        day = {"name": "Today", "temperature": 60, "temperatureUnit": "F", "shortForecast": "Sunny"}
+        data = {"properties": {"periods": [
+            {**day, "probabilityOfPrecipitation": {"value": 0}},
+            {**day, "probabilityOfPrecipitation": {"value": 45}},
+            {**day, "probabilityOfPrecipitation": None},
+        ]}}
+        with patch.object(nws, "get_point_meta", return_value={"forecast": "f"}), patch.object(
+            nws, "_get_json", return_value=data
+        ):
+            forecast = await nws.get_forecast(42, -84)
+        self.assertEqual([p["precip_probability_pct"] for p in forecast["periods"]], [0, 45, None])

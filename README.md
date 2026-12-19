@@ -115,8 +115,22 @@ mouse attached:
 - **Swipe** left or right anywhere on the screen to move between scenes (the
   rotation timer restarts after each swipe). The map scene is locked in place
   in this mode so a swipe over it changes scene instead of panning the map.
-  The dots at the bottom are buttons too — tap one to jump to that scene, or
-  use the ‹ › arrows beside them.
+  Tap a named screen, use the ‹ › arrows, or tap **Pause** to stop rotation.
+- **Now** shows current readings, a six-hour temperature line and precipitation
+  bars. **Week** pairs daytime highs with the following overnight lows. A dash
+  indicates a missing value. **Briefing** and **Storms** show forecast and
+  mesoscale discussions when available.
+- **Alerts** cycles through four local alerts at a time every eight seconds.
+  Tap an alert to hold it open. New local warnings and alerts marked Severe
+  or Extreme interrupt rotation, including full-screen radar and paused views.
+  The same active ID does not interrupt on every poll. An open city picker or
+  settings dialog defers the switch until closed. The feed polls once a minute.
+- **Radar** has playback, a timeline, and a Layers menu. **Full screen**
+  holds the radar until you tap **Back**, swipe, or a new warning arrives.
+- **Display** saves a per-browser rotation interval and night mode. The default
+  is 25 seconds. A URL duration takes precedence on reload. Longer alert lists
+  get enough time for all pages. Auto dims the app from 8 PM to 7 AM using
+  the device clock and leaves the hardware backlight unchanged.
 - **Change city in two taps**: tap the city name in the header, type a few
   letters, and tap the right match from the list (US places are listed first,
   since the data is all US National Weather Service). Places you've used
@@ -127,7 +141,7 @@ mouse attached:
   lock), backspace repeats when held, and **123** switches to numbers and
   punctuation. **Go** submits and puts the keyboard away; the bar across the
   top of it hides it without submitting.
-- **Exit Kiosk** goes to the regular dashboard, which has a **🖥 Kiosk**
+- **Display → Exit kiosk** goes to the regular dashboard, which has a **🖥 Kiosk**
   button to come straight back (both keep `compact=1`).
 
 If the dashboard doesn't appear on boot, the autostart entry is

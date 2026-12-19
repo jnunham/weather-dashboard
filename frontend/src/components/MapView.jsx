@@ -99,7 +99,7 @@ const COUNTY_MIN_ZOOM = 7;
 // lockView: no panning/zooming and no zoom buttons. For a touchscreen kiosk,
 // where a drag on the map would otherwise pan it instead of being a swipe to
 // the next scene — and nobody is positioning a wall display's map anyway.
-export default function MapView({ feed, location, onMapClick, outlookDay, outlookHazard, refreshTick, autoPlayRadar = false, lockView = false }) {
+export default function MapView({ feed, location, onMapClick, outlookDay, outlookHazard, refreshTick, autoPlayRadar = false, lockView = false, full, onFull }) {
   const mapElRef = useRef(null);
   const mapRef = useRef(null);
   const markerRef = useRef(null);
@@ -116,6 +116,7 @@ export default function MapView({ feed, location, onMapClick, outlookDay, outloo
   // effect below. Otherwise autoplay (kiosk) starts animating through tiles
   // that haven't loaded yet, which is exactly the "lags on startup" symptom.
   const [radarReady, setRadarReady] = useState(false);
+  const [layersOpen, setLayersOpen] = useState(false);
   const [showRadar, setShowRadar] = useState(true);
   const [showAlerts, setShowAlerts] = useState(true);
   const [showOutlook, setShowOutlook] = useState(true);
@@ -340,7 +341,8 @@ export default function MapView({ feed, location, onMapClick, outlookDay, outloo
         const MAX_PAST_FRAMES = 8;
         const pastFrames = data.radar.past.slice(-MAX_PAST_FRAMES);
         const frames = [...pastFrames, ...(data.radar.nowcast || [])];
-        const initialIndex = pastFrames.length - 1;
+        if (!frames.length) throw new Error("No radar frames");
+        const initialIndex = Math.max(0, pastFrames.length - 1);
 
         // RainViewer's frame list mostly just slides forward every refresh
         // (the same timestamps, plus one new one) — rebuilding every tile
@@ -410,7 +412,10 @@ export default function MapView({ feed, location, onMapClick, outlookDay, outloo
           readyFallback = setTimeout(() => setRadarReady(true), 4000);
         }
       } catch {
+        if (cancelled) return;
+        radarRef.current.currentLayer?.setOpacity(0);
         setRadarTimeLabel("Radar unavailable");
+        setRadarFrameCount(0);
         setRadarReady(true);
       }
     }
@@ -426,7 +431,7 @@ export default function MapView({ feed, location, onMapClick, outlookDay, outloo
 
   // Radar play/pause loop.
   useEffect(() => {
-    if (!radarPlaying || !radarReady) return undefined;
+    if (!radarPlaying || !radarReady || !radarFrameCount || !showRadar) return undefined;
     const id = setInterval(() => {
       const rs = radarRef.current;
       if (!rs.frames.length) return;
@@ -434,7 +439,7 @@ export default function MapView({ feed, location, onMapClick, outlookDay, outloo
     }, 600);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [radarPlaying, radarReady]);
+  }, [radarPlaying, radarReady, radarFrameCount, showRadar]);
 
   // Layer visibility toggles.
   useEffect(() => {
@@ -473,7 +478,22 @@ export default function MapView({ feed, location, onMapClick, outlookDay, outloo
       {feed.error && <div className="errorText">Alert overlay unavailable</div>}
       {feed.data?.degraded && <div className="errorText">Local alert matching incomplete</div>}
       <div id="map" ref={mapElRef} />
-      <div className="radarControls">
+      {onFull ? <div className="piRadar" data-noswipe>
+        <button aria-label={radarPlaying ? "Pause radar" : "Play radar"} disabled={!radarFrameCount} onClick={() => { setRadarPlaying(!radarPlaying); }}>
+          {radarPlaying ? "Pause" : "Play"}
+        </button>
+        <input type="range" aria-label="Radar frame" min="0" max={Math.max(0, radarFrameCount - 1)}
+          disabled={!radarFrameCount} value={radarFrameCount ? radarIndex : 0}
+          onChange={e => { setRadarPlaying(false); showRadarFrame(Number(e.target.value)); }} />
+        <span>{radarTimeLabel}</span>
+        <button aria-expanded={layersOpen} onClick={() => setLayersOpen(!layersOpen)}>Layers</button>
+        <button onClick={() => onFull(!full)}>{full ? "Back" : "Full screen"}</button>
+        {layersOpen && <div className="piLayers">
+          {[[ "Alerts", showAlerts, setShowAlerts ], [ "Outlook", showOutlook, setShowOutlook ],
+            [ "Counties", showCounties, setShowCounties ]].map(([label, visible, toggle]) =>
+            <button key={label} aria-pressed={visible} onClick={() => toggle(!visible)}>{label}</button>)}
+        </div>}
+      </div> : <div className="radarControls">
         <button className="playPause" onClick={() => setRadarPlaying((p) => !p)}>
           {radarPlaying ? "⏸" : "▶"}
         </button>
@@ -500,7 +520,7 @@ export default function MapView({ feed, location, onMapClick, outlookDay, outloo
         <label className="toggle">
           <input type="checkbox" checked={showCounties} onChange={(e) => setShowCounties(e.target.checked)} /> Counties
         </label>
-      </div>
+      </div>}
     </div>
   );
 }
