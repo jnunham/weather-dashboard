@@ -24,12 +24,11 @@ import feedparser
 import httpx
 from fastapi import HTTPException
 
-from ..cache import cached
-from ..config import USER_AGENT
+from ..cache import read
+from ..upstream import client_for
 from .nws import get_state_abbr
 
 SPC_BASE = "https://www.spc.noaa.gov"
-HEADERS = {"User-Agent": USER_AGENT}
 
 VALID_DAYS = {"1", "2", "3"}
 VALID_HAZARDS = {"cat", "torn", "hail", "wind", "prob"}
@@ -67,20 +66,26 @@ async def get_outlook(day: str, hazard: str) -> dict:
     url = f"{SPC_BASE}/products/outlook/day{day}otlk_{hazard}.nolyr.geojson"
 
     async def fetch():
-        async with httpx.AsyncClient(headers=HEADERS, timeout=15) as client:
-            try:
-                resp = await client.get(url)
-                if resp.status_code == 404:
-                    # e.g. day 3 has no torn/hail/wind hazard layers
-                    raise HTTPException(404, f"No outlook layer for day={day} hazard={hazard}")
-                resp.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                raise HTTPException(exc.response.status_code, "spc.noaa.gov outlook request failed") from exc
-            except httpx.HTTPError as exc:
-                raise HTTPException(502, "Could not reach spc.noaa.gov") from exc
-            return resp.json()
+        client = client_for("spc")
+        try:
+            resp = await client.get(url)
+            if resp.status_code == 404:
+                # e.g. day 3 has no torn/hail/wind hazard layers
+                raise HTTPException(404, f"No outlook layer for day={day} hazard={hazard}")
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(exc.response.status_code, "spc.noaa.gov outlook request failed") from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "Could not reach spc.noaa.gov") from exc
+        data = resp.json()
+        if not isinstance(data.get("features"), list):
+            raise HTTPException(502, "Invalid SPC outlook")
+        return data
 
-    return await cached(f"outlook:{day}:{hazard}", 300, fetch)
+    result = await read(f"outlook:{day}:{hazard}", 300, fetch)
+    features = result.value["features"]
+    issue = features[0]["properties"].get("ISSUE") if features else None
+    return {**result.value, "freshness": result.metadata(issue)}
 
 
 def _strip_html(html: str) -> str:
@@ -93,21 +98,23 @@ def _extract_image(html: str) -> Optional[str]:
 
 
 async def _fetch_rss_items(url: str) -> list[dict]:
-    # Shorter than the other feeds' 15s: this one runs concurrently with the
+    # Reserve time for cached fallback. This request runs concurrently with the
     # state lookup under a 16s client-side abort budget (see api.js), so a
     # slow response here should fail fast and fall back to stale/cached data
     # rather than eating the whole budget and leaving no room to recover.
-    async with httpx.AsyncClient(headers=HEADERS, timeout=8) as client:
-        try:
-            resp = await client.get(url)
-            resp.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            raise HTTPException(exc.response.status_code, "spc.noaa.gov feed request failed") from exc
-        except httpx.HTTPError as exc:
-            raise HTTPException(502, "Could not reach spc.noaa.gov") from exc
-        text = resp.text
+    client = client_for("spc")
+    try:
+        resp = await client.get(url, timeout=8)
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(exc.response.status_code, "spc.noaa.gov feed request failed") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "Could not reach spc.noaa.gov") from exc
+    text = resp.text
 
-    parsed = feedparser.parse(text)
+    parsed = await asyncio.to_thread(feedparser.parse, text)
+    if not parsed.version or (parsed.bozo and not parsed.entries):
+        raise HTTPException(502, "Invalid SPC discussion feed")
     items = []
     for entry in parsed.entries:
         description = entry.get("summary", "") or entry.get("description", "")
@@ -147,11 +154,12 @@ async def get_mesoscale_discussions(lat: Optional[float] = None, lon: Optional[f
     # after the other — they're independent, and awaiting them in sequence
     # was needlessly doubling the wait (each can take a few seconds on its
     # own, which was likely presenting as the scene getting stuck loading).
-    items, state_name = await asyncio.gather(
-        cached("spc-mds", 60, fetch, stale_ok=True),
+    result, state_name = await asyncio.gather(
+        read("spc-mds", 60, fetch, max_age=600),
         _state_name_for(lat, lon),
     )
+    items = result.value
     if state_name:
         items = [it for it in items if _mentions_state(it, state_name)]
 
-    return {"items": items, "filtered_to_state": state_name}
+    return {"items": items, "filtered_to_state": state_name, "freshness": result.metadata()}

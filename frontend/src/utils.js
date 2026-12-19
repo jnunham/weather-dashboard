@@ -11,7 +11,6 @@
 // guidance from the National Weather Service and local emergency
 // management, not this app.
 
-import usCounties from "./data/us-counties.json";
 import usStates from "./data/us-states.json";
 
 import { api } from "./api.js";
@@ -130,22 +129,6 @@ export function localAlerts(alerts) {
   return (alerts || []).filter((a) => a.is_local);
 }
 
-// County features by FIPS ("26" + "037"), for placing alerts that come with a
-// list of counties (NWS "SAME" codes, "026037") but no polygon.
-const COUNTY_BY_FIPS = new Map(usCounties.features.map((f) => [f.properties.STATE + f.properties.COUNTY, f]));
-
-export function alertCounties(alert) {
-  return (alert.same || []).map((code) => COUNTY_BY_FIPS.get(String(code).slice(-5))).filter(Boolean);
-}
-
-// A drawable shape for an alert: its own polygon if NWS sent one, otherwise
-// the outlines of the counties it covers. null if neither is available.
-export function alertGeometry(alert) {
-  if (alert.geometry) return alert.geometry;
-  const geometries = alertCounties(alert).map((c) => c.geometry);
-  return geometries.length ? { type: "GeometryCollection", geometries } : null;
-}
-
 // SPC's "nolyr" outlook GeoJSON draws each risk band as its own non-
 // overlapping polygon (not cumulative), so at most one feature should
 // contain a given point — but if that assumption is ever wrong, prefer the
@@ -176,18 +159,24 @@ const HAZARDS_BY_DAY = { "1": ["torn", "hail", "wind"], "2": ["torn", "hail", "w
 // hazard (i.e. below the lowest threshold SPC maps, not "no data").
 export async function fetchOutlookBreakdown(day, lat, lon) {
   const hazards = HAZARDS_BY_DAY[day] || [];
+  // Keep a failed layer distinct from a successful layer with no matching polygon.
+  const unavailable = { label: "Unavailable", color: "#585f6c", unavailable: true };
   const [category, ...hazardResults] = await Promise.all([
     api
       .outlook(day, "cat")
       .then((data) => findOutlookCategory(lat, lon, data))
-      .catch(() => null),
+      .catch(() => unavailable),
     ...hazards.map((hazard) =>
       api
         .outlook(day, hazard)
         .then((data) => findOutlookCategory(lat, lon, data))
-        .catch(() => null)
+        .catch(() => unavailable)
     ),
   ]);
-  const byHazard = Object.fromEntries(hazards.map((h, i) => [h, hazardResults[i]]));
+  const byHazard = Object.fromEntries(hazards.map((h, i) => {
+    const value = hazardResults[i];
+    const label = HAZARD_SHORT_LABELS[h] || "Severe";
+    return [h, value?.unavailable ? { ...value, label: label + " unavailable" } : value];
+  }));
   return { category, ...byHazard };
 }

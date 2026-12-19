@@ -11,13 +11,6 @@
 // guidance from the National Weather Service and local emergency
 // management, not this app.
 
-import { useEffect, useState } from "react";
-
-import { api } from "../api.js";
-import { localAlerts } from "../utils.js";
-
-const POLL_INTERVAL_MS = 60 * 1000;
-
 function formatAlert(a) {
   const until = a.expires ? new Date(a.expires).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : null;
   const icon = a.is_local ? "⚠" : "↑";
@@ -25,42 +18,15 @@ function formatAlert(a) {
   return `${icon} ${a.event.toUpperCase()}${scope} — ${a.area_desc}${until ? ` — until ${until}` : ""}`;
 }
 
-export default function Ticker({ location, refreshTick }) {
-  const [alerts, setAlerts] = useState([]);
-  const [loaded, setLoaded] = useState(false);
+export default function Ticker({ feed }) {
+  const { alerts, data, error } = feed;
+  if (error || (data?.degraded && !alerts.length)) {
+    return <div className="ticker feedError" role="status">
+      {error ? "Alerts unavailable" : "Local alert matching incomplete"} · Retrying in one minute
+    </div>;
+  }
 
-  // Reset immediately on a real location change so stale alerts from the
-  // previous location can't linger under the new location's label while the
-  // fresh fetch (below) is in flight.
-  useEffect(() => {
-    setLoaded(false);
-    setAlerts([]);
-  }, [location.lat, location.lon]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function load() {
-      try {
-        const data = await api.alerts(location.lat, location.lon);
-        if (!cancelled) {
-          setAlerts(localAlerts(data.alerts));
-          setLoaded(true);
-        }
-      } catch {
-        if (!cancelled) setLoaded(true);
-      }
-    }
-
-    load();
-    const id = setInterval(load, POLL_INTERVAL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
-  }, [location.lat, location.lon, refreshTick]);
-
-  if (!loaded) {
+  if (!alerts) {
     return <div className="ticker noAlerts" />;
   }
 

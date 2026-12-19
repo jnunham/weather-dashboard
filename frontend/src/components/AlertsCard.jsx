@@ -11,42 +11,22 @@
 // guidance from the National Weather Service and local emergency
 // management, not this app.
 
-import { useEffect, useState } from "react";
+import { alertClass } from "../utils.js";
 
-import { api } from "../api.js";
-import { alertClass, localAlerts } from "../utils.js";
-
-export default function AlertsCard({ location, refreshTick }) {
-  const [alerts, setAlerts] = useState(null);
-  const [state, setState] = useState(null);
-  const [error, setError] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setError(null);
-    setAlerts(null);
-    api
-      .alerts(location.lat, location.lon)
-      .then((d) => {
-        if (cancelled) return;
-        setAlerts(localAlerts(d.alerts));
-        setState(d.state);
-      })
-      .catch((err) => !cancelled && setError(err.message));
-    return () => {
-      cancelled = true;
-    };
-  }, [location.lat, location.lon, refreshTick]);
-
+export default function AlertsCard({ feed }) {
+  const { alerts, data, error } = feed;
+  const state = data?.state;
   return (
     <section className="card">
       <h2>
-        Watches &amp; Warnings{state ? ` — ${state}` : ""} <span className="badge">{alerts ? alerts.length : 0}</span>
+        Watches &amp; Warnings{state ? ` — ${state}` : ""} <span className="badge">{alerts ? alerts.length : "—"}</span>
       </h2>
       <div className="cardBody">
         {error && <div className="errorText">{error}</div>}
         {!error && !alerts && "Loading…"}
-        {alerts && alerts.length === 0 && <div className="muted">No active alerts for your county.</div>}
+        {data?.degraded && <div className="errorText">Point lookup unavailable. County and zone matches only.</div>}
+        {data?.freshness && <div className="muted">Checked {new Date(data.freshness.retrieved_at).toLocaleTimeString()}</div>}
+        {!data?.degraded && alerts && alerts.length === 0 && <div className="muted">No active alerts for your county.</div>}
         {alerts &&
           alerts.map((a) => (
             <div className={`listItem ${alertClass(a.event)}`} key={a.id}>

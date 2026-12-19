@@ -13,6 +13,7 @@
 
 import { useEffect, useState } from "react";
 
+import { useAlerts } from "./useFeeds.js";
 import AfdCard from "./components/AfdCard.jsx";
 import AlertsCard from "./components/AlertsCard.jsx";
 import CurrentConditionsCard from "./components/CurrentConditionsCard.jsx";
@@ -20,7 +21,7 @@ import ForecastCard from "./components/ForecastCard.jsx";
 import KioskView from "./components/KioskView.jsx";
 import LocationPrompt from "./components/LocationPrompt.jsx";
 import LocationRiskCard from "./components/LocationRiskCard.jsx";
-import MapView from "./components/MapView.jsx";
+import MapView from "./components/DeferredMap.jsx";
 import MesoscaleDiscussionsCard from "./components/MesoscaleDiscussionsCard.jsx";
 import OnScreenKeyboard from "./components/OnScreenKeyboard.jsx";
 import OutlookCard from "./components/OutlookCard.jsx";
@@ -37,6 +38,7 @@ const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
 function AppContent() {
   const [location, setLocation] = useState(null);
+  const feed = useAlerts(location);
   const [showPrompt, setShowPrompt] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const [lastUpdated, setLastUpdated] = useState(null);
@@ -62,7 +64,7 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    if (!location) return undefined;
+    if (!location || isKiosk) return undefined;
     const id = setInterval(() => {
       setRefreshTick((t) => t + 1);
       setLastUpdated(new Date());
@@ -71,7 +73,7 @@ function AppContent() {
   }, [location]);
 
   useEffect(() => {
-    if (location) setLastUpdated(new Date());
+    if (location && !isKiosk) setLastUpdated(new Date());
   }, [location]);
 
   function handleLocationChange(loc) {
@@ -85,21 +87,23 @@ function AppContent() {
     return <LocationPrompt onConfirm={handleLocationChange} />;
   }
 
+  const locationKey = `${location.lat},${location.lon}`;
   if (isKiosk) {
-    return <KioskView location={location} onLocationChange={handleLocationChange} />;
+    return <KioskView key={locationKey} feed={feed} location={location} onLocationChange={handleLocationChange} />;
   }
 
   return (
     <div className="app">
       <TopBar location={location} onLocationChange={handleLocationChange} lastUpdated={lastUpdated} />
-      <Ticker location={location} refreshTick={refreshTick} />
-      <main className="layout">
+      <Ticker feed={feed} />
+      <main className={showMap ? "layout" : "layout overview"}>
         <div className="mapSection">
-          <button type="button" className="mapToggle" onClick={() => setShowMap((v) => !v)}>
+          <button type="button" className="mapToggle" aria-expanded={showMap} onClick={() => setShowMap((v) => !v)}>
             {showMap ? "▾ Hide Map & Radar" : "▸ Show Map & Radar"}
           </button>
           {showMap && (
             <MapView
+              feed={feed}
               location={location}
               onMapClick={(lat, lon) => handleLocationChange({ lat, lon, label: `${lat.toFixed(3)}, ${lon.toFixed(3)}` })}
               outlookDay={outlookDay}
@@ -108,20 +112,25 @@ function AppContent() {
             />
           )}
         </div>
-        <aside className="panel">
-          <CurrentConditionsCard location={location} refreshTick={refreshTick} />
-          <LocationRiskCard location={location} day={outlookDay} />
+        <aside className="panel" key={locationKey}>
+          <div>
+            <CurrentConditionsCard location={location} refreshTick={refreshTick} />
+            <LocationRiskCard location={location} day={outlookDay} refreshTick={refreshTick} />
+            <AlertsCard feed={feed} />
+          </div>
           <ForecastCard location={location} refreshTick={refreshTick} />
-          <AlertsCard location={location} refreshTick={refreshTick} />
-          <OutlookCard
-            location={location}
-            day={outlookDay}
-            hazard={outlookHazard}
-            onDayChange={setOutlookDay}
-            onHazardChange={setOutlookHazard}
-          />
-          <MesoscaleDiscussionsCard location={location} refreshTick={refreshTick} />
-          <AfdCard location={location} refreshTick={refreshTick} />
+          <div className="reports">
+            <OutlookCard
+              refreshTick={refreshTick}
+              location={location}
+              day={outlookDay}
+              hazard={outlookHazard}
+              onDayChange={setOutlookDay}
+              onHazardChange={setOutlookHazard}
+            />
+            <MesoscaleDiscussionsCard location={location} refreshTick={refreshTick} />
+            <AfdCard location={location} refreshTick={refreshTick} />
+          </div>
         </aside>
       </main>
     </div>

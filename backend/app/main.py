@@ -20,16 +20,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import CORS_ORIGIN_REGEX, CORS_ORIGINS, DEFAULT_LOCATION
 from .routers import alerts, experimental, geocode, nws_point, outlook, radar, spc_feeds, update
 from .services import updater
+from .upstream import pools
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     updater.settle_after_restart()
-    task = asyncio.create_task(updater.background_loop())
-    try:
-        yield
-    finally:
-        task.cancel()
+    async with pools():
+        task = asyncio.create_task(updater.background_loop())
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 app = FastAPI(title="Weather Dashboard API", lifespan=lifespan)

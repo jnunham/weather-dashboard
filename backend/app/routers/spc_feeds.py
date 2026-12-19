@@ -17,9 +17,10 @@ from typing import Optional
 
 from fastapi import APIRouter, Query
 
+from ..upstream import WeatherRoute
 from ..services import spc
 
-router = APIRouter(prefix="/api", tags=["spc-feeds"])
+router = APIRouter(route_class=WeatherRoute, prefix="/api", tags=["spc-feeds"])
 
 
 @router.get("/mesoscale-discussions")

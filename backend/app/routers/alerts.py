@@ -13,9 +13,10 @@
 
 from fastapi import APIRouter, Query
 
+from ..upstream import WeatherRoute
 from ..services import nws
 
-router = APIRouter(prefix="/api", tags=["alerts"])
+router = APIRouter(route_class=WeatherRoute, prefix="/api", tags=["alerts"])
 
 
 @router.get("/alerts")

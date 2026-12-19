@@ -13,9 +13,10 @@
 
 from fastapi import APIRouter, Query
 
+from ..upstream import WeatherRoute
 from ..services import spc
 
-router = APIRouter(prefix="/api", tags=["outlook"])
+router = APIRouter(route_class=WeatherRoute, prefix="/api", tags=["outlook"])
 
 
 @router.get("/outlook")

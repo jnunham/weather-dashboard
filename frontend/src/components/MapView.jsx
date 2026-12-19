@@ -28,7 +28,22 @@ import { useEffect, useRef, useState } from "react";
 import { API_BASE, api, getRadarFrames } from "../api.js";
 import usCounties from "../data/us-counties.json";
 import usStates from "../data/us-states.json";
-import { alertGeometry } from "../utils.js";
+
+// County features by FIPS ("26" + "037"), for placing alerts that come with a
+// list of counties (NWS "SAME" codes, "026037") but no polygon.
+const COUNTY_BY_FIPS = new Map(usCounties.features.map((f) => [f.properties.STATE + f.properties.COUNTY, f]));
+
+function alertCounties(alert) {
+  return (alert.same || []).map((code) => COUNTY_BY_FIPS.get(String(code).slice(-5))).filter(Boolean);
+}
+
+// A drawable shape for an alert: its own polygon if NWS sent one, otherwise
+// the outlines of the counties it covers. null if neither is available.
+function alertGeometry(alert) {
+  if (alert.geometry) return alert.geometry;
+  const geometries = alertCounties(alert).map((c) => c.geometry);
+  return geometries.length ? { type: "GeometryCollection", geometries } : null;
+}
 
 // Leaflet's default marker icon computes its image URLs relative to the CSS
 // file's location, which breaks under a bundler (shows as a broken-image box
@@ -84,7 +99,7 @@ const COUNTY_MIN_ZOOM = 7;
 // lockView: no panning/zooming and no zoom buttons. For a touchscreen kiosk,
 // where a drag on the map would otherwise pan it instead of being a swipe to
 // the next scene — and nobody is positioning a wall display's map anyway.
-export default function MapView({ location, onMapClick, outlookDay, outlookHazard, refreshTick, autoPlayRadar = false, lockView = false }) {
+export default function MapView({ feed, location, onMapClick, outlookDay, outlookHazard, refreshTick, autoPlayRadar = false, lockView = false }) {
   const mapElRef = useRef(null);
   const mapRef = useRef(null);
   const markerRef = useRef(null);
@@ -217,41 +232,30 @@ export default function MapView({ location, onMapClick, outlookDay, outlookHazar
     return () => map.off("moveend zoomend", refreshCounties);
   }, []);
 
-  // Alert polygons.
+  // Reuse the exact alert snapshot shown by the ticker and alert card.
   useEffect(() => {
-    let cancelled = false;
+    const group = alertsLayerRef.current;
+    group.clearLayers();
+    const data = feed.data;
+    if (!data) return;
+    data.alerts.forEach((a) => {
+      const geometry = alertGeometry(a);
+      if (!geometry) return;
+      const color = a.severity === "Extreme" || a.severity === "Severe" ? "#ff6b6b" : "#ffd166";
+      // Alerts now cover the whole state (see AlertsCard/Ticker), so
+      // local ones are drawn bold/opaque and upstream ones lighter —
+      // still visible for "what's headed my way" awareness without
+      // drowning out what's actually overhead right now.
+      const style = a.is_local
+        ? { color, weight: 2, fillOpacity: 0.15 }
+        : { color, weight: 1, dashArray: "4 3", fillOpacity: 0.04, opacity: 0.55 };
+      const layer = L.geoJSON(geometry, { pane: "alerts", style });
+      layer.bindPopup(`<b>${a.event}</b>${a.is_local ? "" : " <i>(upstream)</i>"}<br>${a.headline || ""}`);
+      layer.addTo(group);
+    });
+  }, [feed.data]);
 
-    async function load() {
-      try {
-        const data = await api.alerts(location.lat, location.lon);
-        if (cancelled) return;
-        const group = alertsLayerRef.current;
-        group.clearLayers();
-        data.alerts.forEach((a) => {
-          const geometry = alertGeometry(a);
-          if (!geometry) return;
-          const color = a.severity === "Extreme" || a.severity === "Severe" ? "#ff6b6b" : "#ffd166";
-          // Alerts now cover the whole state (see AlertsCard/Ticker), so
-          // local ones are drawn bold/opaque and upstream ones lighter —
-          // still visible for "what's headed my way" awareness without
-          // drowning out what's actually overhead right now.
-          const style = a.is_local
-            ? { color, weight: 2, fillOpacity: 0.15 }
-            : { color, weight: 1, dashArray: "4 3", fillOpacity: 0.04, opacity: 0.55 };
-          const layer = L.geoJSON(geometry, { pane: "alerts", style });
-          layer.bindPopup(`<b>${a.event}</b>${a.is_local ? "" : " <i>(upstream)</i>"}<br>${a.headline || ""}`);
-          layer.addTo(group);
-        });
-      } catch {
-        // Non-fatal: the AlertsCard panel will show the same failure.
-      }
-    }
-
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [location.lat, location.lon, refreshTick]);
+  const [outlookFailed, setOutlookFailed] = useState(false);
 
   // SPC outlook polygons.
   useEffect(() => {
@@ -277,15 +281,17 @@ export default function MapView({ location, onMapClick, outlookDay, outlookHazar
           },
         }).addTo(group);
       } catch {
-        // Non-fatal: the OutlookCard panel surfaces load errors.
+        if (!cancelled) setOutlookFailed(true);
       }
     }
 
+    setOutlookFailed(false);
+    outlookLayerRef.current.clearLayers();
     load();
     return () => {
       cancelled = true;
     };
-  }, [outlookDay, outlookHazard]);
+  }, [outlookDay, outlookHazard, refreshTick]);
 
   function showRadarFrame(index) {
     const rs = radarRef.current;
@@ -463,6 +469,9 @@ export default function MapView({ location, onMapClick, outlookDay, outlookHazar
 
   return (
     <div className="mapColumn">
+      {outlookFailed && <div className="errorText">Outlook overlay unavailable</div>}
+      {feed.error && <div className="errorText">Alert overlay unavailable</div>}
+      {feed.data?.degraded && <div className="errorText">Local alert matching incomplete</div>}
       <div id="map" ref={mapElRef} />
       <div className="radarControls">
         <button className="playPause" onClick={() => setRadarPlaying((p) => !p)}>
