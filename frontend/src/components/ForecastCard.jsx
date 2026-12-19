@@ -39,6 +39,7 @@ export default function ForecastCard({ location, refreshTick }) {
     let cancelled = false;
     setError(null);
     setPeriods(null);
+    setHourlyByDate(null);
     api
       .forecast(location.lat, location.lon)
       .then((d) => !cancelled && setPeriods(d.periods))
@@ -54,7 +55,7 @@ export default function ForecastCard({ location, refreshTick }) {
     };
   }, [location.lat, location.lon, refreshTick]);
 
-  // Fetched lazily, once, the first time any day is expanded — not on every
+  // Fetched lazily once per refresh, the first time any day is expanded — not on every
   // page load — then grouped by date client-side so opening a second or
   // third day never needs another request.
   useEffect(() => {

@@ -184,3 +184,33 @@ SPC ask for a real contact string there.
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+## Refresh and outage behavior
+
+The dashboard and kiosk share one alert request per minute per open page.
+Outlooks refresh every five minutes. A failed point lookup leaves county and
+zone matches visible with an incomplete matching notice. An unavailable
+feed is distinct from a successful empty result.
+
+The server keeps at most 512 weather entries per process and coalesces
+concurrent requests for the same key. Only the discussion feed permits a
+cached fallback on failure, up to ten minutes from the original retrieval.
+The UI marks these results and retries after 30 seconds. Product responses
+include `freshness` with the retrieval timestamp, age in seconds at response
+time, a stale flag, and an issue or observation time when supplied. Source
+times keep the provider's format. Weather routes have a 14-second deadline.
+
+When the map is collapsed, the dashboard uses the full display for weather
+cards. Leaflet and county boundaries load on demand. A kiosk starting with
+the map still loads that bundle immediately.
+
+## Regression tests
+
+From `backend/` with the project virtual environment active, run
+`python -m unittest discover -s tests -v`. The tests simulate provider
+responses and do not install updates or contact live weather feeds.
+
+From `frontend/` with Node 20 or newer, run `npm ci`, then
+`npx playwright-core install chromium` once for the browser tests.
+Run `npm test` to build the production frontend and exercise it in
+headless Chromium. The tests intercept requests with local fixtures.

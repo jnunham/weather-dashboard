@@ -25,18 +25,24 @@
 export const API_BASE =
   import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:8000` : "");
 
-// Backend calls out to NWS/SPC with their own ~15s timeouts, so a genuinely
-// slow-but-working request can take a while — but a request that hangs
-// outright (network stall, dropped connection) previously left the UI on
-// "Loading…" forever with no way out. This bounds every call to a fixed
-// worst case: 16s (just past the backend's own timeout) and then a clear
-// error instead of an indefinite spinner.
+// Leave two seconds for transport beyond the server's weather route deadline.
 const REQUEST_TIMEOUT_MS = 16000;
 
-async function getJson(path, params = {}) {
+// Only share active requests. Provider-specific freshness belongs to the server.
+const pending = new Map();
+
+function getJson(path, params = {}) {
   const url = new URL(API_BASE + path, window.location.origin);
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
 
+  const key = url.href;
+  if (!pending.has(key)) {
+    pending.set(key, fetchJson(url).finally(() => pending.delete(key)));
+  }
+  return pending.get(key);
+}
+
+async function fetchJson(url) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {

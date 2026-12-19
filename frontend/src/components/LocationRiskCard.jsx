@@ -19,7 +19,7 @@ import { fetchOutlookBreakdown, HAZARD_SHORT_LABELS } from "../utils.js";
 // there a risk where I actually am" is a more urgent question than the SPC
 // outlook map controls below it, so it shouldn't require scrolling past the
 // forecast to see.
-export default function LocationRiskCard({ location, day }) {
+export default function LocationRiskCard({ location, day, refreshTick }) {
   const [breakdown, setBreakdown] = useState(undefined);
 
   useEffect(() => {
@@ -30,7 +30,7 @@ export default function LocationRiskCard({ location, day }) {
     return () => {
       cancelled = true;
     };
-  }, [day, location?.lat, location?.lon]);
+  }, [day, location?.lat, location?.lon, refreshTick]);
 
   if (!location) return null;
 

@@ -81,7 +81,7 @@ export default function TopBar({ location, onLocationChange, lastUpdated }) {
         🖥️ Kiosk
       </a>
       <UpdateChip />
-      <div className="lastUpdated">{lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString()}` : ""}</div>
+      <div className="lastUpdated">{lastUpdated ? `Refresh started ${lastUpdated.toLocaleTimeString()}` : ""}</div>
     </header>
   );
 }

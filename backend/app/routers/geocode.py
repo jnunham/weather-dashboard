@@ -13,9 +13,10 @@
 
 from fastapi import APIRouter, Query
 
+from ..upstream import WeatherRoute
 from ..services import geocode as geocode_service
 
-router = APIRouter(prefix="/api", tags=["geocode"])
+router = APIRouter(route_class=WeatherRoute, prefix="/api", tags=["geocode"])
 
 
 @router.get("/geocode")

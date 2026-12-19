@@ -27,23 +27,22 @@ import httpx
 from fastapi import HTTPException
 
 from ..cache import cached
-from ..config import USER_AGENT
+from ..upstream import client_for
 
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
-HEADERS = {"User-Agent": USER_AGENT}
 
 
 async def _search(query: str, count: int) -> list[dict]:
     async def fetch():
-        async with httpx.AsyncClient(headers=HEADERS, timeout=10) as client:
-            try:
-                resp = await client.get(GEOCODE_URL, params={"name": query, "count": count, "language": "en", "format": "json"})
-                resp.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                raise HTTPException(exc.response.status_code, "Location search failed") from exc
-            except httpx.HTTPError as exc:
-                raise HTTPException(502, "Could not reach the location search service") from exc
-            return resp.json()
+        client = client_for("geocode")
+        try:
+            resp = await client.get(GEOCODE_URL, params={"name": query, "count": count, "language": "en", "format": "json"})
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(exc.response.status_code, "Location search failed") from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "Could not reach the location search service") from exc
+        return resp.json()
 
     data = await cached(f"geocode:{count}:{query.lower()}", 86400, fetch)
     out = []

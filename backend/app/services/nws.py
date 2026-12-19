@@ -26,29 +26,28 @@ from typing import Optional
 import httpx
 from fastapi import HTTPException
 
-from ..cache import cached
-from ..config import USER_AGENT
+from ..cache import cached, read
+from ..upstream import client_for
 
 NWS_BASE = "https://api.weather.gov"
-HEADERS = {"User-Agent": USER_AGENT, "Accept": "application/geo+json"}
 
 
 async def _get_json(url: str, params: Optional[dict] = None) -> dict:
     """GET JSON from NWS, converting any failure into a clean HTTPException
     instead of letting httpx exceptions escape as raw 500s."""
 
-    async with httpx.AsyncClient(headers=HEADERS, timeout=15) as client:
-        try:
-            resp = await client.get(url, params=params)
-            resp.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            # NWS returns 404 for an unknown point and 400 for a point outside
-            # its coverage area (varies by endpoint) — both mean "can't serve
-            # this location" as far as callers are concerned.
-            raise HTTPException(exc.response.status_code, f"api.weather.gov returned {exc.response.status_code}") from exc
-        except httpx.HTTPError as exc:
-            raise HTTPException(502, "Could not reach api.weather.gov") from exc
-        return resp.json()
+    client = client_for("nws")
+    try:
+        resp = await client.get(url, params=params)
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        # NWS returns 404 for an unknown point and 400 for a point outside
+        # its coverage area (varies by endpoint) — both mean "can't serve
+        # this location" as far as callers are concerned.
+        raise HTTPException(exc.response.status_code, f"api.weather.gov returned {exc.response.status_code}") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "Could not reach api.weather.gov") from exc
+    return resp.json()
 
 
 def _point_key(lat: float, lon: float) -> str:
@@ -121,7 +120,8 @@ async def get_current_conditions(lat: float, lon: float) -> dict:
         return await _get_json(f"{station_id_url}/observations/latest")
 
     # Short TTL: this is the most time-sensitive endpoint.
-    obs = await cached(f"obs:{station_id_url}", 60, fetch_obs)
+    reading = await read(f"obs:{station_id_url}", 60, fetch_obs)
+    obs = reading.value
     p = obs["properties"]
 
     temp_f = c_to_f(p["temperature"]["value"])
@@ -129,6 +129,7 @@ async def get_current_conditions(lat: float, lon: float) -> dict:
     heat_index_f = c_to_f((p.get("heatIndex") or {}).get("value"))
 
     return {
+        "freshness": reading.metadata(p.get("timestamp")),
         "station_name": station_name,
         "observed_at": p.get("timestamp"),
         "text_description": p.get("textDescription"),
@@ -150,12 +151,14 @@ async def get_forecast(lat: float, lon: float) -> dict:
     async def fetch():
         return await _get_json(point["forecast"])
 
-    data = await cached(f"forecast:{point['forecast']}", 900, fetch)
+    reading = await read(f"forecast:{point['forecast']}", 900, fetch)
+    data = reading.value
     # A full week of day/night periods — the home page only shows the first
     # few, but kiosk mode's "Coming Days" scene wants a whole week to pair
     # against the Nice Day Forecast's own 7-day range.
     periods = data["properties"]["periods"][:14]
     return {
+        "freshness": reading.metadata(data["properties"].get("generatedAt") or data["properties"].get("updateTime")),
         "periods": [
             {
                 "name": p["name"],
@@ -179,7 +182,8 @@ async def get_hourly_forecast(lat: float, lon: float) -> dict:
     async def fetch():
         return await _get_json(point["forecastHourly"])
 
-    data = await cached(f"forecast-hourly:{point['forecastHourly']}", 900, fetch)
+    reading = await read(f"forecast-hourly:{point['forecastHourly']}", 900, fetch)
+    data = reading.value
     # NWS's hourly product only actually spans ~6.5 days (156 hourly
     # periods) to begin with — take the whole thing so every day in the
     # 7-day forecast card can expand its own hours (the last day may end up
@@ -187,6 +191,7 @@ async def get_hourly_forecast(lat: float, lon: float) -> dict:
     # something to work around here).
     periods = data["properties"]["periods"]
     return {
+        "freshness": reading.metadata(data["properties"].get("generatedAt") or data["properties"].get("updateTime")),
         "periods": [
             {
                 "start_time": p.get("startTime"),
@@ -220,9 +225,11 @@ async def get_afd(lat: float, lon: float) -> dict:
     async def fetch_product():
         return await _get_json(f"{NWS_BASE}/products/{latest_id}")
 
-    product = await cached(f"afd-product:{latest_id}", 900, fetch_product)
+    reading = await read(f"afd-product:{latest_id}", 900, fetch_product)
+    product = reading.value
     text = product.get("productText") or ""
     return {
+        "freshness": reading.metadata(product.get("issuanceTime")),
         "office_id": office_id,
         "issuance_time": product.get("issuanceTime"),
         "text": text,
@@ -247,7 +254,7 @@ async def get_alerts(lat: float, lon: float) -> dict:
     actually overhead vs. what's still upstream.
     """
     point = await get_point_meta(lat, lon)
-    state = await get_state_abbr(lat, lon)
+    state = (point.get("relativeLocation") or {}).get("properties", {}).get("state")
     # An alert lists the areas it covers as UGC codes, and which kind depends
     # on the product: warnings like tornado/severe-thunderstorm cover counties
     # (MIC065), but winter weather, wind, frost and most advisories are issued
@@ -260,38 +267,35 @@ async def get_alerts(lat: float, lon: float) -> dict:
         if url
     }
 
-    async def fetch_point_ids() -> set:
-        # NWS's own answer to "what applies at exactly this point" — handles
-        # polygons, zones, counties and marine areas without us guessing.
-        # Belt and braces with the UGC match above; if it fails, that still works.
-        try:
-            data = await cached(
-                f"alerts-point:{_point_key(lat, lon)}",
-                60,
-                lambda: _get_json(f"{NWS_BASE}/alerts/active", params={"point": _point_key(lat, lon)}),
-            )
-        except Exception:
-            return set()
-        return {f["properties"].get("id") for f in data.get("features", [])}
+    point_key = _point_key(lat, lon)
 
-    async def fetch():
-        try:
-            if state:
-                return await _get_json(f"{NWS_BASE}/alerts/active", params={"area": state})
-            return await _get_json(f"{NWS_BASE}/alerts/active", params={"point": _point_key(lat, lon)})
-        except HTTPException as exc:
-            # NWS rejects points/areas outside its coverage with a 400 here
-            # (rather than the 404 /points/ uses) — treat it as "no alerts"
-            # rather than an error, since the other cards already surface a
-            # clear "outside NWS coverage" message for the same location.
-            if exc.status_code in (400, 404):
-                return {"features": []}
-            raise
+    async def fetch(params):
+        # A rejected location or malformed response is not an empty feed.
+        data = await _get_json(f"{NWS_BASE}/alerts/active", params=params)
+        if not isinstance(data.get("features"), list):
+            raise HTTPException(502, "Invalid NWS alerts response")
+        return data
 
-    data, point_ids = await asyncio.gather(
-        cached(f"alerts:{state or _point_key(lat, lon)}", 60, fetch),
-        fetch_point_ids(),
-    )
+    async def point_alerts():
+        return await read(f"alerts-point:{point_key}", 60, lambda: fetch({"point": point_key}))
+
+    async def optional_point():
+        try:
+            return await point_alerts()
+        except HTTPException:
+            return None
+
+    if state:
+        statewide, local = await asyncio.gather(
+            read(f"alerts:{state}", 60, lambda: fetch({"area": state})), optional_point()
+        )
+    else:
+        statewide = local = await point_alerts()
+
+    data = statewide.value
+    point_ids = {
+        f["properties"]["id"] for f in local.value["features"] if f["properties"].get("id")
+    } if local else set()
     alerts = []
     for f in data.get("features", []):
         p = f["properties"]
@@ -309,9 +313,12 @@ async def get_alerts(lat: float, lon: float) -> dict:
             # County FIPS codes ("026037" = state 26, county 037) the alert
             # covers — lets the UI place alerts that come with no polygon.
             "same": (p.get("geocode") or {}).get("SAME", []),
-            "is_local": p.get("id") in point_ids or bool(local_ugcs & set(ugc_list)),
+            "is_local": not state or p.get("id") in point_ids or bool(local_ugcs & set(ugc_list)),
         })
     # Local alerts first; NWS's own ordering (roughly severity/recency) is
     # otherwise preserved within each group since sort() is stable.
     alerts.sort(key=lambda a: not a["is_local"])
-    return {"alerts": alerts, "state": state}
+    return {
+        "alerts": alerts, "state": state, "degraded": local is None,
+        "freshness": statewide.metadata(data.get("updated")),
+    }

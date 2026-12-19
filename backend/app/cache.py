@@ -11,49 +11,92 @@
 # guidance from the National Weather Service and local emergency
 # management, not this app.
 
-"""Tiny in-memory async TTL cache.
-
-Good enough for a low-traffic personal dashboard: avoids hammering NWS/SPC on
-every browser refresh and collapses concurrent requests for the same key into
-a single upstream fetch. Swap for Redis if this ever needs multiple worker
-processes.
-"""
-
+"""Bounded process-local cache. Active requests are independent of LRU eviction."""
 from __future__ import annotations
 
 import asyncio
-import time
-from typing import Awaitable, Callable, TypeVar
+from collections import OrderedDict
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from time import monotonic
+from typing import Awaitable, Callable, Generic, TypeVar
 
 T = TypeVar("T")
-
-_store: dict[str, dict] = {}
-_locks: dict[str, asyncio.Lock] = {}
+MAX_ENTRIES = 512
 
 
-async def cached(key: str, ttl_seconds: float, fetch_fn: Callable[[], Awaitable[T]], stale_ok: bool = False) -> T:
+@dataclass(frozen=True)
+class Reading(Generic[T]):
+    value: T
+    stored: float
+    retrieved_at: str
+    expires: float
+    discard_at: float
+
+    def metadata(self, issued_at=None) -> dict:
+        now = monotonic()
+        return {
+            "retrieved_at": self.retrieved_at,
+            "issued_at": issued_at,
+            "age_seconds": int(now - self.stored),
+            "stale": now >= self.expires,
+        }
+
+
+@dataclass
+class Flight:
+    task: asyncio.Task
+    users: int = 0
+
+
+_store: OrderedDict[str, Reading] = OrderedDict()
+_flights: dict[str, Flight] = {}
+
+
+async def _load(key, ttl, max_age, fetch_fn):
+    value = await fetch_fn()
+    now = monotonic()
+    # A bounded sweep on a miss also releases cold keys no one requests again.
+    for expired in [k for k, item in _store.items() if item.discard_at <= now]:
+        del _store[expired]
+    reading = Reading(value, now, datetime.now(timezone.utc).isoformat(),
+                      now + ttl, now + max(ttl, max_age))
+    _store[key] = reading
+    _store.move_to_end(key)
+    while len(_store) > MAX_ENTRIES:
+        _store.popitem(last=False)
+    return reading
+
+
+async def read(key: str, ttl_seconds: float, fetch_fn: Callable[[], Awaitable[T]],
+               *, max_age: float = 0) -> Reading[T]:
+    """max_age is the absolute age limit for fallback after a failed refresh."""
     entry = _store.get(key)
-    now = time.time()
-    if entry and now - entry["ts"] < ttl_seconds:
-        return entry["value"]
+    if entry and monotonic() < entry.expires:
+        _store.move_to_end(key)
+        return entry
 
-    lock = _locks.setdefault(key, asyncio.Lock())
-    async with lock:
-        entry = _store.get(key)
-        if entry and time.time() - entry["ts"] < ttl_seconds:
-            return entry["value"]
-        try:
-            value = await fetch_fn()
-        except Exception:
-            # stale_ok is for feeds where "we couldn't check upstream" and
-            # "there's genuinely nothing to report" are different claims
-            # (e.g. active weather discussions) — a flaky connection then
-            # degrades to serving the last known-good value instead of
-            # forcing every caller to treat "temporarily unreachable" the
-            # same as an empty result. Only kicks in once something has
-            # actually been fetched successfully at least once.
-            if stale_ok and entry is not None:
-                return entry["value"]
-            raise
-        _store[key] = {"value": value, "ts": time.time()}
-        return value
+    # No await between lookup and registration. Cancellation by one request
+    # must not cancel another caller's work, or leave an abandoned fetch.
+    flight = _flights.get(key)
+    if flight is None:
+        flight = Flight(asyncio.create_task(_load(key, ttl_seconds, max_age, fetch_fn)))
+        _flights[key] = flight
+    flight.users += 1
+    try:
+        return await asyncio.shield(flight.task)
+    except Exception:
+        if entry and max_age and monotonic() - entry.stored < max_age:
+            return entry
+        raise
+    finally:
+        flight.users -= 1
+        if not flight.users:
+            del _flights[key]
+            if not flight.task.done():
+                flight.task.cancel()
+                await asyncio.gather(flight.task, return_exceptions=True)
+
+
+async def cached(key: str, ttl_seconds: float, fetch_fn: Callable[[], Awaitable[T]]) -> T:
+    return (await read(key, ttl_seconds, fetch_fn)).value

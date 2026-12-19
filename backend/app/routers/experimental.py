@@ -13,9 +13,10 @@
 
 from fastapi import APIRouter, Query
 
+from ..upstream import WeatherRoute
 from ..services import experimental
 
-router = APIRouter(prefix="/api/experimental", tags=["experimental"])
+router = APIRouter(route_class=WeatherRoute, prefix="/api/experimental", tags=["experimental"])
 
 
 @router.get("/nice-day")

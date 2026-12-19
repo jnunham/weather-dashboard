@@ -35,7 +35,7 @@ const HAZARDS_BY_DAY = {
   ],
 };
 
-export default function OutlookCard({ location, day, hazard, onDayChange, onHazardChange }) {
+export default function OutlookCard({ location, day, hazard, refreshTick, onDayChange, onHazardChange }) {
   const [legend, setLegend] = useState([]);
   const [error, setError] = useState(null);
 
@@ -50,6 +50,7 @@ export default function OutlookCard({ location, day, hazard, onDayChange, onHaza
   useEffect(() => {
     let cancelled = false;
     setError(null);
+    setLegend([]);
     api
       .outlook(day, hazard)
       .then((data) => {
@@ -68,7 +69,7 @@ export default function OutlookCard({ location, day, hazard, onDayChange, onHaza
     return () => {
       cancelled = true;
     };
-  }, [day, hazard, stateBbox]);
+  }, [day, hazard, stateBbox, refreshTick]);
 
   function handleDayChange(newDay) {
     onDayChange(newDay);

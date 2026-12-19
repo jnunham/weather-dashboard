@@ -35,12 +35,11 @@ from typing import Optional
 import httpx
 from fastapi import HTTPException
 
-from ..cache import cached
-from ..config import USER_AGENT
+from ..cache import read
+from ..upstream import client_for
 from . import nws
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
-HEADERS = {"User-Agent": USER_AGENT}
 
 DAILY_FIELDS = ",".join(
     [
@@ -369,36 +368,36 @@ def _score_day(i: int, daily: dict, nws_text_for_date: Optional[str] = None, lat
 
 async def get_nice_day_forecast(lat: float, lon: float) -> dict:
     async def fetch():
-        async with httpx.AsyncClient(headers=HEADERS, timeout=10) as client:
-            try:
-                resp = await client.get(
-                    FORECAST_URL,
-                    params={
-                        "latitude": lat,
-                        "longitude": lon,
-                        "daily": DAILY_FIELDS,
-                        "temperature_unit": "fahrenheit",
-                        "windspeed_unit": "mph",
-                        "precipitation_unit": "inch",
-                        "timezone": "auto",
-                        # NWS's forecast periods run "Today" through roughly a
-                        # week out counted in *day/night periods*, not
-                        # calendar days — late in the day, "Today" has
-                        # already passed and the visible period list shifts
-                        # to cover one extra calendar date beyond a flat
-                        # 7-day window (e.g. it can include next Sunday when
-                        # today is already Sunday evening). 10 days leaves
-                        # comfortable headroom so every date a forecast card
-                        # might show always has a matching score.
-                        "forecast_days": 10,
-                    },
-                )
-                resp.raise_for_status()
-            except httpx.HTTPStatusError as exc:
-                raise HTTPException(exc.response.status_code, "Model guidance request failed") from exc
-            except httpx.HTTPError as exc:
-                raise HTTPException(502, "Could not reach the model guidance service") from exc
-            return resp.json()
+        client = client_for("model")
+        try:
+            resp = await client.get(
+                FORECAST_URL,
+                params={
+                    "latitude": lat,
+                    "longitude": lon,
+                    "daily": DAILY_FIELDS,
+                    "temperature_unit": "fahrenheit",
+                    "windspeed_unit": "mph",
+                    "precipitation_unit": "inch",
+                    "timezone": "auto",
+                    # NWS's forecast periods run "Today" through roughly a
+                    # week out counted in *day/night periods*, not
+                    # calendar days — late in the day, "Today" has
+                    # already passed and the visible period list shifts
+                    # to cover one extra calendar date beyond a flat
+                    # 7-day window (e.g. it can include next Sunday when
+                    # today is already Sunday evening). 10 days leaves
+                    # comfortable headroom so every date a forecast card
+                    # might show always has a matching score.
+                    "forecast_days": 10,
+                },
+            )
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(exc.response.status_code, "Model guidance request failed") from exc
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "Could not reach the model guidance service") from exc
+        return resp.json()
 
     async def fetch_nws_text_by_date() -> dict:
         # Best-effort: NWS coverage-area failures, non-US locations, or a
@@ -424,10 +423,10 @@ async def get_nice_day_forecast(lat: float, lon: float) -> dict:
     # refetching on every dashboard refresh tick. The NWS text lookup has
     # its own cache (nws.get_forecast), so it's fetched fresh here each
     # time but rarely actually hits the network.
-    data, nws_text_by_date = await asyncio.gather(
-        cached(f"nice-day:{lat:.4f},{lon:.4f}", 1800, fetch),
+    result, nws_text_by_date = await asyncio.gather(
+        read(f"nice-day:{lat:.4f},{lon:.4f}", 1800, fetch),
         fetch_nws_text_by_date(),
     )
-    daily = data.get("daily") or {}
+    daily = result.value.get("daily") or {}
     days = [_score_day(i, daily, nws_text_by_date.get(daily["time"][i]), lat) for i in range(len(daily.get("time", [])))]
-    return {"days": [d for d in days if d is not None]}
+    return {"days": [d for d in days if d is not None], "freshness": result.metadata()}
