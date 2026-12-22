@@ -28,13 +28,11 @@ const DATA_REFRESH_MS = 5 * 60 * 1000;
 const CLOCK_TICK_MS = 1000;
 
 // ?scenes=map,conditions and ?duration=15 (seconds) let a specific wall
-// display be tuned without touching code. ?compact=1 switches to the layout
-// sized for a small dedicated screen (e.g. a 7" Raspberry Pi display) — an
-// explicit flag rather than a screen-size guess, so it only ever applies to
-// a display that was set up for it (setup.py --pi-display launches with it).
-function readKioskConfig() {
+// display be tuned without touching code. The browser home shares the Pi
+// scenes and navigation, while only ?compact=1 enables the virtual keyboard.
+function readKioskConfig(browserHome) {
   const params = new URLSearchParams(window.location.search);
-  const compact = params.get("compact") === "1";
+  const compact = browserHome || params.get("compact") === "1";
   const defaults = compact ? ["conditions", "days", "map", "alerts", "mds", "afd"] : ALL_SCENES;
   const requested = (params.get("scenes") || "")
     .split(",")
@@ -53,8 +51,8 @@ function readKioskConfig() {
 // so a scene that overflows can still be scrolled by touch.
 const SWIPE_MIN_PX = 50;
 
-export default function KioskView({ feed, location, onLocationChange }) {
-  const [{ scenes, sceneDurationMs, compact }] = useState(readKioskConfig);
+export default function KioskView({ feed, location, onLocationChange, browserHome = false }) {
+  const [{ scenes, sceneDurationMs, compact }] = useState(() => readKioskConfig(browserHome));
   const [pickingLocation, setPickingLocation] = useState(false);
   const [now, setNow] = useState(new Date());
   const [refreshTick, setRefreshTick] = useState(0);
@@ -63,7 +61,7 @@ export default function KioskView({ feed, location, onLocationChange }) {
   const [duration, setDuration] = useState(sceneDurationMs);
   const [night, setNight] = useState(() => compact ? localStorage.getItem("pi.night") || "Off" : "Off");
   const [settings, setSettings] = useState(false);
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState(browserHome);
   const [full, setFull] = useState(false);
   const [reading, setReading] = useState(false);
   const [focusId, setFocusId] = useState(null);
@@ -163,7 +161,7 @@ export default function KioskView({ feed, location, onLocationChange }) {
   }, [compact]);
 
   return (
-    <div className={`kiosk${compact ? " kioskSmallScreen pi" : ""}${dim ? " piDim" : ""}${full ? " piFull" : ""}`}>
+    <div className={`kiosk${browserHome ? " browserHome" : ""}${compact ? " kioskSmallScreen pi" : ""}${dim ? " piDim" : ""}${full ? " piFull" : ""}`}>
       <header className="kioskHeader">
         {compact && onLocationChange ? (
           <button type="button" className="kioskLocation kioskLocationButton" onClick={() => setPickingLocation(true)}>
@@ -232,7 +230,7 @@ export default function KioskView({ feed, location, onLocationChange }) {
         </> : rotation.map(name => <span key={name} className={scene === name ? "kioskDot active" : "kioskDot"} />)}
       </div>
 
-      {settings && <PiSettings duration={duration} night={night} close={() => setSettings(false)}
+      {settings && <PiSettings browserHome={browserHome} duration={duration} night={night} close={() => setSettings(false)}
         setDuration={value => { setDuration(value); localStorage.setItem("pi.seconds", String(value / 1000)); }}
         setNight={value => { setNight(value); localStorage.setItem("pi.night", value); }} />}
 
