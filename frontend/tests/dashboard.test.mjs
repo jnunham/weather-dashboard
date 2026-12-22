@@ -295,7 +295,7 @@ test("browser home shares the Pi view, stays on Now and supports normal keyboard
   await page.locator(".piNow").waitFor();
 });
 
-test("browser and Pi share landscape panel dimensions and the phone stacks them", async t => {
+test("browser caps desktop sizing, keeps Pi scaling independent and stacks phone panels", async t => {
   const { page } = await dashboard(t, {}, "");
   const panels = async () => {
     await page.locator(".piCurrent strong").waitFor();
@@ -304,10 +304,28 @@ test("browser and Pi share landscape panel dimensions and the phone stacks them"
       return { x, y, width, height };
     }));
   };
+  for (const [width, height] of [[800, 480], [1024, 600], [1366, 768], [1902, 934], [3440, 1440]]) {
+    await page.setViewportSize({ width, height });
+    const [current, hourly] = await panels();
+    assert.equal(current.y, hourly.y);
+    assert.ok(current.x >= 0 && hourly.x + hourly.width <= width);
+    const size = await page.locator(".browserHome").evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    assert.ok(size >= 16 && size <= 19);
+    assert.ok(await page.locator(".kioskDots").evaluate(el => el.getBoundingClientRect().bottom <= innerHeight + 1));
+  }
+  await page.addStyleTag({ content: "html { font-size: 20px; }" });
+  assert.ok(await page.locator(".browserHome").evaluate(el => parseFloat(getComputedStyle(el).fontSize) > 19));
+  await page.reload();
+  await page.setViewportSize({ width: 800, height: 480 });
   const browserPanels = await panels();
-  assert.equal(browserPanels[0].y, browserPanels[1].y);
   await page.goto("http://wx.test/" + compact);
-  assert.deepEqual(await panels(), browserPanels);
+  const kioskPanels = await panels();
+  assert.equal(kioskPanels.length, browserPanels.length);
+  kioskPanels.forEach((panel, index) => {
+    for (const key of Object.keys(panel)) {
+      assert.ok(Math.abs(panel[key] - browserPanels[index][key]) < 1, key);
+    }
+  });
   await page.goto("http://wx.test/");
   await page.setViewportSize({ width: 390, height: 844 });
   const [current, hourly] = await panels();

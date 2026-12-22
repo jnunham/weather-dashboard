@@ -114,7 +114,8 @@
 /* A browser window can be resized independently of the display. Keep the
    same panels as the Pi and stack them when a side-by-side view is cramped. */
 .kiosk.pi.browserHome {
-  --u: max(9px, min(1.25vw, 2.08333dvh));
+  /* Limit growth on desktop while respecting the browser's text size. */
+  font-size: clamp(1rem, min(1.3vw, 2.2dvh), 1.1875rem);
   height: 100dvh;
   user-select: text;
   -webkit-user-select: text;
@@ -124,8 +125,22 @@
 .browserHome .piNow { min-height: 22em; }
 .browserHome .piHourly { min-width: 0; }
 .browserHome .piSettings { overflow-y: auto; }
+@media (min-width: 720px) and (orientation: landscape) {
+  .browserHome:not(.piFull) { justify-content: center; }
+  .browserHome:not(.piFull) > :is(.kioskHeader, .kioskBody, .kioskDots) {
+    width: min(100%, 76em);
+    margin-inline: auto;
+  }
+  .browserHome:not(.piFull) .kioskBody { max-height: 32em; }
+  .browserHome .piChart { aspect-ratio: 400 / 120; height: auto; }
+  .browserHome .piChart text { font-size: 14px; }
+  .browserHome .kioskDots button[aria-label] { min-height: 2.04em; }
+}
+@media (min-width: 720px) and (max-width: 1000px) {
+  .browserHome .piChart text { font-size: 17px; }
+}
 @media (max-width: 719px), (orientation: portrait) {
-  .kiosk.pi.browserHome { --u: clamp(9px, 2.5vw, 13px); }
+  .kiosk.pi.browserHome { font-size: clamp(.9rem, 4vw, 1.125rem); }
   .browserHome .kioskHeader { gap: .4em; padding: 0 .65em; }
   .browserHome .kioskLocationButton { font-size: 1.12em; }
   .browserHome .kioskClock { font-size: .85em; }
