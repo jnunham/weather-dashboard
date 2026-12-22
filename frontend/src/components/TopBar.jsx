@@ -57,7 +57,7 @@ export default function TopBar({ location, onLocationChange, lastUpdated }) {
 
   return (
     <header className="topbar">
-      <h1>Weather Dashboard</h1>
+      <h1><a className="homeLink" href="./">Weather Dashboard</a></h1>
       <form className="locationForm" onSubmit={handleSubmit}>
         <input
           type="text"

@@ -9,7 +9,7 @@ before(async () => { browser = await chromium.launch(); });
 after(async () => { await browser?.close(); });
 
 // Exercise the actual production bundles without contacting weather providers.
-async function dashboard(t, overrides = {}, query = "") {
+async function dashboard(t, overrides = {}, query = "?view=dashboard") {
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
   const requests = [];
   const errors = [];
@@ -272,4 +272,48 @@ test("Pi auto night mode follows local hours and leaves the standard kiosk uncha
   await page.goto("http://wx.test/?kiosk=1&scenes=conditions");
   await page.locator(".kioskConditionsScene").waitFor();
   assert.equal(await page.locator(".pi").count(), 0);
+});
+
+test("browser home shares the Pi view, stays on Now and supports normal keyboard entry", async t => {
+  const {page, count} = await dashboard(t, {}, "");
+  await page.locator(".piNow").waitFor();
+  await page.clock.fastForward(60000);
+  await page.locator(".piNow").waitFor();
+  assert.equal(count("/assets/MapView"), 0);
+  await page.locator(".kioskLocationButton").click();
+  const input = page.locator(".quickLocForm input");
+  await input.fill("41,-82");
+  assert.equal(await page.locator(".osk").count(), 0);
+  await input.press("Enter");
+  await page.locator(".kioskLocationButton").filter({hasText:"41,-82"}).waitFor();
+  await tap(page, "Week");
+  await page.locator(".piWeek").waitFor();
+  await tap(page, "Display");
+  await page.getByRole("link", {name: "Full dashboard"}).click();
+  await page.locator(".mapToggle").waitFor();
+  await page.locator(".homeLink").click();
+  await page.locator(".piNow").waitFor();
+});
+
+test("browser and Pi share landscape panel dimensions and the phone stacks them", async t => {
+  const { page } = await dashboard(t, {}, "");
+  const panels = async () => {
+    await page.locator(".piCurrent strong").waitFor();
+    return page.locator(".piNow article").evaluateAll(items => items.map(item => {
+      const { x, y, width, height } = item.getBoundingClientRect();
+      return { x, y, width, height };
+    }));
+  };
+  const browserPanels = await panels();
+  assert.equal(browserPanels[0].y, browserPanels[1].y);
+  await page.goto("http://wx.test/" + compact);
+  assert.deepEqual(await panels(), browserPanels);
+  await page.goto("http://wx.test/");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const [current, hourly] = await panels();
+  assert.ok(hourly.y >= current.y + current.height);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  await tap(page, "Rotate");
+  await page.clock.fastForward(25000);
+  await page.locator(".piWeek").waitFor();
 });

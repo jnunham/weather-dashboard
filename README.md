@@ -82,6 +82,19 @@ If you set this up before the LAN-access work landed: delete `frontend/.env`
 (it may have an old hardcoded `VITE_API_BASE_URL`) and re-run setup to
 regenerate it.
 
+### Browser home
+
+Open the normal dashboard address to see the same Now, Week, Radar and
+Alerts screens as the Pi. The browser starts on Now with rotation paused.
+Select **Rotate** to cycle through screens. Weather updates and new local
+warning interruptions remain active while paused. Select the location name
+to search using your normal keyboard.
+
+**Display → Full dashboard** opens the detailed cards and interactive map
+at `?view=dashboard`. Click the Weather Dashboard heading to return home.
+**Display → Kiosk mode** opens the standard rotating wall display.
+Narrow windows stack the current conditions and hourly forecast.
+
 ### A dedicated Raspberry Pi display
 
 ```bash
@@ -104,10 +117,9 @@ display. After the first install, new versions come from the app itself (see
 [Updating](#updating)) — you don't need to re-run this. The command prints how
 to undo everything it installed.
 
-The compact layout is opt-in: it's only used when the kiosk URL has
-`compact=1` (which `--pi-display` sets). A normal kiosk screen — a TV, a
-monitor — never gets it, whatever its resolution:
-`http://<address>/?kiosk=1&compact=1` turns it on for any browser.
+For a dedicated kiosk, `?kiosk=1` uses the wall display. The Pi installer
+uses `?kiosk=1&compact=1` to start the shared home layout with automatic
+rotation and the on-screen keyboard.
 
 `compact=1` is also what makes the display touch-friendly with no keyboard or
 mouse attached:

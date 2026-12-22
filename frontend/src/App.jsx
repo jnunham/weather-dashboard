@@ -33,6 +33,10 @@ const urlParams = new URLSearchParams(window.location.search);
 const isKiosk = urlParams.get("kiosk") === "1";
 const isCompact = urlParams.get("compact") === "1";
 
+// The Pi's exit URL (?compact=1) still opens the detailed dashboard.
+const browserHome = !isKiosk && !isCompact && urlParams.get("view") !== "dashboard";
+const showScenes = browserHome || isKiosk;
+
 const STORAGE_KEY = "wx_dashboard_location";
 const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -64,7 +68,7 @@ function AppContent() {
   }, []);
 
   useEffect(() => {
-    if (!location || isKiosk) return undefined;
+    if (!location || showScenes) return undefined;
     const id = setInterval(() => {
       setRefreshTick((t) => t + 1);
       setLastUpdated(new Date());
@@ -73,7 +77,7 @@ function AppContent() {
   }, [location]);
 
   useEffect(() => {
-    if (location && !isKiosk) setLastUpdated(new Date());
+    if (location && !showScenes) setLastUpdated(new Date());
   }, [location]);
 
   function handleLocationChange(loc) {
@@ -88,8 +92,8 @@ function AppContent() {
   }
 
   const locationKey = `${location.lat},${location.lon}`;
-  if (isKiosk) {
-    return <KioskView key={locationKey} feed={feed} location={location} onLocationChange={handleLocationChange} />;
+  if (showScenes) {
+    return <KioskView browserHome={browserHome} key={locationKey} feed={feed} location={location} onLocationChange={handleLocationChange} />;
   }
 
   return (

@@ -70,7 +70,7 @@ export function PiAlerts({ feed, alerts, paused, onHold, focusId }) {
   </article>;
 }
 
-export function PiSettings({ duration, setDuration, night, setNight, close }) {
+export function PiSettings({ browserHome, duration, setDuration, night, setNight, close }) {
   const ref = useRef(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -85,6 +85,9 @@ export function PiSettings({ duration, setDuration, night, setNight, close }) {
     <p>Night mode · Auto dims from 8 PM to 7 AM</p>
     <div className="piOptions">{["Off", "Auto", "On"].map(mode =>
       <button key={mode} aria-pressed={night === mode} onClick={() => setNight(mode)}>{mode}</button>)}</div>
-    <a className="piLeave" href="?compact=1">Exit kiosk</a>
+    {browserHome ? <div className="piOptions">
+      <a className="piLeave" href="?view=dashboard">Full dashboard</a>
+      <a className="piLeave" href="?kiosk=1">Kiosk mode</a>
+    </div> : <a className="piLeave" href="?compact=1">Exit kiosk</a>}
   </dialog>;
 }
