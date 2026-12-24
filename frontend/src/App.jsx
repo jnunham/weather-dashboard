@@ -11,7 +11,7 @@
 // guidance from the National Weather Service and local emergency
 // management, not this app.
 
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
 import { useAlerts } from "./useFeeds.js";
 import AfdCard from "./components/AfdCard.jsx";
@@ -29,12 +29,16 @@ import Ticker from "./components/Ticker.jsx";
 import TopBar from "./components/TopBar.jsx";
 import { rememberLocation } from "./recentLocations.js";
 
+import "./model/lab.css";
+
+const ModelLab = lazy(() => import("./model/ModelLab.jsx"));
 const urlParams = new URLSearchParams(window.location.search);
 const isKiosk = urlParams.get("kiosk") === "1";
 const isCompact = urlParams.get("compact") === "1";
 
 // The Pi's exit URL (?compact=1) still opens the detailed dashboard.
-const browserHome = !isKiosk && !isCompact && urlParams.get("view") !== "dashboard";
+const isLab = !isKiosk && urlParams.get("view") === "lab";
+const browserHome = !isLab && !isKiosk && !isCompact && urlParams.get("view") !== "dashboard";
 const showScenes = browserHome || isKiosk;
 
 const STORAGE_KEY = "wx_dashboard_location";
@@ -92,6 +96,15 @@ function AppContent() {
   }
 
   const locationKey = `${location.lat},${location.lon}`;
+  if (isLab) {
+    return <div className="app">
+      <TopBar location={location} onLocationChange={handleLocationChange} lastUpdated={lastUpdated} />
+      <Ticker feed={feed} />
+      <Suspense fallback={<p role="status">Opening Model Lab…</p>}>
+        <ModelLab key={locationKey} location={location} compact={isCompact} />
+      </Suspense>
+    </div>;
+  }
   if (showScenes) {
     return <KioskView browserHome={browserHome} key={locationKey} feed={feed} location={location} onLocationChange={handleLocationChange} />;
   }

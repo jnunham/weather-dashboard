@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+.modelLab { flex: 1; min-height: 0; overflow: auto; padding: clamp(10px,2vw,28px); color: #e9f1fa; }
+.modelLab :is(h1,h2,p) { margin: 0 0 .55em; }
+.modelLab h1 { margin: 0; font-size: 24px; }
+.modelLab h2 { font-size: 18px; }
+.modelLab p { line-height: 1.5; margin-top: 10px; }
+.modelLab small { color: #a9bfd8; line-height: 1.5; }
+.modelLab section { padding: 16px; background: #152235; border: 1px solid #2a4058; border-radius: 14px; }
+.modelLab section + section { margin-top: 12px; }
+.labHeading, .labGrid, .modelLab > p { max-width: 1120px; margin: 0 auto 16px; }
+.labGrid { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(290px,1fr); gap: 16px; align-items: start; }
+.labHeading, .labRow, .labLegend { display: flex; align-items: center; gap: 8px; }
+.labHeading { flex-wrap: wrap; }
+.labHeading div { margin-right: auto; }
+.modelLab button, .modelLab a, .app .modelLink, .browserHome .modelLink {
+  display: inline-flex; justify-content: center; align-items: center; padding: 8px 12px; min-height: 36px;
+  color: #c8e8ff; border: 1px solid #395879; border-radius: 8px; background: #20364e;
+  font-weight: 600; text-decoration: none; font-size: 14px; cursor: pointer;
+}
+.modelLab button[aria-pressed=true] { background: #84ddff; color: #08213b; }
+.modelLab button:disabled { opacity: .65; }
+.labChart canvas { display: block; width: min(100%, max(270px, 55vh)); height: auto; margin: 12px auto; border-radius: 8px; }
+.labRow { margin-bottom: 8px; }
+.labRow button[aria-pressed] { flex: 1 auto; }
+.labRow input { flex: 1; min-width: 50px; accent-color: #84ddff; height: 36px; }
+.labLegend { gap: 3px; font-size: 12px; margin-bottom: 10px; }
+.labLegend span { flex: 1; border-top: 6px solid; padding-top: 3px; }
+.labValues { display: flex; gap: 20px; font-size: 13px; color: #bdd0e3; }
+.labValues strong { display: block; font-size: 22px; margin-top: 5px; color: #84ddff; }
+.modelLab [role=alert] { padding: 12px; background: #552c29; }
+@media (max-width: 740px) {
+  .labGrid { grid-template-columns: 1fr; }
+  .modelLab section { padding: 12px; }
+  .modelLab button, .modelLab a { min-height: 42px; padding: 7px 9px; }
+  .browserHome .kioskClock { display: none; }
+  .browserHome .modelLink { font-size: 12px; padding: 6px; }
+}

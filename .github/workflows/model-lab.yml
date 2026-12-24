@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Model Lab
+on:
+  pull_request:
+    paths:
+      - 'backend/app/routers/model_lab.py'
+      - 'frontend/src/model/**'
+      - 'frontend/tests/model.test.mjs'
+      - '.github/workflows/model-lab.yml'
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r backend/requirements.txt
+      - run: python -m unittest discover -s tests -p test_model_lab.py
+        working-directory: backend
+      - run: npm ci && npm run build && node --test tests/model.test.mjs
+        working-directory: frontend
