@@ -176,6 +176,7 @@ export default function KioskView({ feed, location, onLocationChange, browserHom
         </div>
         {/* Mounted on every kiosk so the page reloads itself after an update;
             only drawn (and only when there's news) on the touch display. */}
+        {browserHome && <a className="modelLink" href="?view=lab">Model Lab</a>}
         <UpdateChip quiet showChip={compact} />
         {compact
           ? <button className="piConfig" onClick={() => setSettings(true)}>Display</button>

@@ -80,6 +80,8 @@ export default function TopBar({ location, onLocationChange, lastUpdated }) {
       >
         🖥️ Kiosk
       </a>
+      {new URLSearchParams(window.location.search).get("view") !== "lab" &&
+        <a className="modelLink" href={new URLSearchParams(window.location.search).get("compact") === "1" ? "?view=lab&compact=1" : "?view=lab"}>Model Lab</a>}
       <UpdateChip />
       <div className="lastUpdated">{lastUpdated ? `Refresh started ${lastUpdated.toLocaleTimeString()}` : ""}</div>
     </header>
